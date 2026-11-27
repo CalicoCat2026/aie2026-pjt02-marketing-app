@@ -1,0 +1,16 @@
+# Python 仮想環境
+.venv/
+__pycache__/
+*.pyc
+
+# 参考リポジトリ
+reference_marketing_dashboard/
+
+# 認証・環境変数
+.env
+
+# VS Code設定
+.vscode/
+
+# 一時ファイル
+*.tmp
