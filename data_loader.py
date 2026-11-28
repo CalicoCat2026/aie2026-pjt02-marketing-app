@@ -1,0 +1,250 @@
+"""
+データ読み込み・日本語ラベル定義モジュール (data_loader.py)
+AIエンジニアリング実践講座 2026 最終課題 PJT02 マーケ数値管理 App
+"""
+
+import os
+import pandas as pd
+from typing import Dict, Tuple, Optional
+
+DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+
+# 項目名 ➔ 日本語説明ラベルのマッピング辞書 (要件 3-① 対応)
+COLUMN_LABELS: Dict[str, str] = {
+    # 共通
+    "date": "日付",
+    "course_id": "講座ID",
+    "course_name": "講座名",
+    "term_id": "募集回ID",
+    "term_name": "募集回名称",
+    # 講座目標マスタ (course_master.csv)
+    "landing_page": "LPパス",
+    "recruitment_start": "募集開始日",
+    "recruitment_end": "募集終了日",
+    "course_start": "開講日",
+    "target_applications": "目標申込数（件）",
+    "ad_budget_jpy": "広告予算（円）",
+    # GA4 流入・キーイベント (ga4_daily.csv)
+    "landingPage": "LPパス",
+    "sessionDefaultChannelGroup": "流入チャネル",
+    "sessions": "セッション数（LP到達）",
+    "totalUsers": "ユーザー数",
+    "newUsers": "新規ユーザー数",
+    "engagedSessions": "エンゲージメントセッション数",
+    "keyEvents_form_start": "申込フォーム遷移数",
+    "keyEvents_application_submit": "本申込数（GA4計測）",
+    # 広告実績 (ads_daily.csv)
+    "platform": "広告媒体",
+    "campaign_name": "キャンペーン名",
+    "impressions": "表示回数（imp）",
+    "clicks": "クリック数",
+    "cost_jpy": "費用（円）",
+    "platform_conversions": "媒体計測コンバージョン数",
+    # 申込実績 (applications_daily.csv)
+    "applications": "本申込数（システム確定実数）",
+    # 計算指標
+    "cvr_click_to_form": "LP→フォーム遷移率 (%)",
+    "cvr_form_to_submit": "フォーム→本申込完了率 (%)",
+    "overall_cvr": "総合CVR (%)",
+    "cpa": "CPA（獲得単価・円）",
+    "achievement_rate": "目標達成率 (%)",
+    "progress_rate": "募集期間進捗率 (%)",
+}
+
+def get_label(column_name: str) -> str:
+    """列名に対応する日本語説明ラベルを返す。未定義の場合は列名をそのまま返す"""
+    return COLUMN_LABELS.get(column_name, column_name)
+
+def load_data_readme() -> str:
+    """同梱されているデータ説明README.mdを読み込む (要件 3-① プレビュー用)"""
+    readme_path = os.path.join(DATA_DIR, "README.md")
+    if os.path.exists(readme_path):
+        with open(readme_path, "r", encoding="utf-8") as f:
+            return f.read()
+    return "README.md が見つかりません。"
+
+def load_course_master() -> pd.DataFrame:
+    """講座目標マスタの読み込み"""
+    path = os.path.join(DATA_DIR, "course_master.csv")
+    df = pd.read_csv(path)
+    df["recruitment_start"] = pd.to_datetime(df["recruitment_start"])
+    df["recruitment_end"] = pd.to_datetime(df["recruitment_end"])
+    df["course_start"] = pd.to_datetime(df["course_start"])
+    return df
+
+def load_ga4_daily() -> pd.DataFrame:
+    """GA4流入・キーイベントデータの読み込み (日付形式: YYYYMMDD -> datetime)"""
+    path = os.path.join(DATA_DIR, "ga4_daily.csv")
+    df = pd.read_csv(path)
+    # GA4の日付形式(YYYYMMDD)をdatetimeに変換
+    df["date"] = pd.to_datetime(df["date"].astype(str), format="%Y%m%d")
+    return df
+
+def load_ads_daily() -> pd.DataFrame:
+    """広告実績データの読み込み"""
+    path = os.path.join(DATA_DIR, "ads_daily.csv")
+    df = pd.read_csv(path)
+    df["date"] = pd.to_datetime(df["date"])
+    return df
+
+def load_applications_daily() -> pd.DataFrame:
+    """申込実績データ（実数）の読み込み"""
+    path = os.path.join(DATA_DIR, "applications_daily.csv")
+    df = pd.read_csv(path)
+    df["date"] = pd.to_datetime(df["date"])
+    return df
+
+def load_all_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """4つのデータセットを一括読み込みして返す"""
+    df_courses = load_course_master()
+    df_ga4 = load_ga4_daily()
+    df_ads = load_ads_daily()
+    df_apps = load_applications_daily()
+    return df_courses, df_ga4, df_ads, df_apps
+
+def calculate_course_summary(
+    df_courses: pd.DataFrame,
+    df_apps: pd.DataFrame,
+    df_ads: pd.DataFrame,
+    current_date: Optional[str] = "2026-10-31"
+) -> pd.DataFrame:
+    """
+    全講座・募集回ごとの目標進捗・広告消化サマリーを計算する (要件 M-3 対応)
+    """
+    c_date = pd.to_datetime(current_date)
+    rows = []
+
+    for _, c in df_courses.iterrows():
+        term_id = c["term_id"]
+        c_start = c["recruitment_start"]
+        c_end = c["recruitment_end"]
+        target_app = c["target_applications"]
+        ad_budget = c["ad_budget_jpy"]
+
+        # 申込実績の集計
+        app_sub = df_apps[(df_apps["term_id"] == term_id) & (df_apps["date"] <= c_date)]
+        total_apps = int(app_sub["applications"].sum()) if not app_sub.empty else 0
+
+        # 広告実績の集計
+        ads_sub = df_ads[(df_ads["term_id"] == term_id) & (df_ads["date"] <= c_date)]
+        total_cost = int(ads_sub["cost_jpy"].sum()) if not ads_sub.empty else 0
+        total_clicks = int(ads_sub["clicks"].sum()) if not ads_sub.empty else 0
+        total_imp = int(ads_sub["impressions"].sum()) if not ads_sub.empty else 0
+
+        # 達成率・CPA
+        achievement_rate = (total_apps / target_app * 100) if target_app > 0 else 0.0
+        cpa = (total_cost / total_apps) if total_apps > 0 else 0.0
+        budget_usage_rate = (total_cost / ad_budget * 100) if ad_budget > 0 else 0.0
+
+        # 期間進捗とペース判定
+        total_days = max(1, (c_end - c_start).days + 1)
+        elapsed_days = max(0, min(total_days, (min(c_date, c_end) - c_start).days + 1))
+        remaining_days = max(0, (c_end - c_date).days)
+        period_progress_rate = (elapsed_days / total_days * 100)
+
+        # 状態判定
+        if c_date < c_start:
+            status = "募集前"
+            pace = "開始待ち"
+        elif c_date > c_end:
+            status = "募集終了"
+            pace = "目標達成" if total_apps >= target_app else "未達終了"
+        else:
+            status = "募集中"
+            # ペース差: 申込達成率 - 期間進捗率
+            gap = achievement_rate - period_progress_rate
+            if gap >= 5.0:
+                pace = "好調 (前倒し)"
+            elif gap >= -5.0:
+                pace = "順調 (予定通り)"
+            elif gap >= -15.0:
+                pace = "要注意 (やや遅れ)"
+            else:
+                pace = "警告 (大幅遅れ)"
+
+        rows.append({
+            "course_id": c["course_id"],
+            "course_name": c["course_name"],
+            "term_id": term_id,
+            "term_name": c["term_name"],
+            "status": status,
+            "recruitment_start": c_start.strftime("%Y-%m-%d"),
+            "recruitment_end": c_end.strftime("%Y-%m-%d"),
+            "target_applications": target_app,
+            "total_applications": total_apps,
+            "achievement_rate": round(achievement_rate, 1),
+            "period_progress_rate": round(period_progress_rate, 1),
+            "pace": pace,
+            "ad_budget_jpy": ad_budget,
+            "total_cost_jpy": total_cost,
+            "budget_usage_rate": round(budget_usage_rate, 1),
+            "cpa": round(cpa, 0),
+            "total_clicks": total_clicks,
+            "remaining_days": remaining_days,
+        })
+
+    return pd.DataFrame(rows)
+
+def get_channel_timeseries(
+    df_ga4: pd.DataFrame,
+    landing_page: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+) -> pd.DataFrame:
+    """
+    指定条件（LPパス・期間）で絞り込んだGA4チャネル別の日次推移データを集計する (要件 M-2 対応)
+    """
+    df = df_ga4.copy()
+    if landing_page and landing_page != "すべてのLP":
+        df = df[df["landingPage"] == landing_page]
+    if start_date:
+        df = df[df["date"] >= pd.to_datetime(start_date)]
+    if end_date:
+        df = df[df["date"] <= pd.to_datetime(end_date)]
+
+    # 日付 × 流入チャネル ごとに集計
+    grouped = df.groupby(["date", "sessionDefaultChannelGroup"]).agg({
+        "sessions": "sum",
+        "totalUsers": "sum",
+        "engagedSessions": "sum",
+        "keyEvents_form_start": "sum",
+        "keyEvents_application_submit": "sum"
+    }).reset_index()
+
+    # CVR（転換率）の計算
+    grouped["cvr_form"] = (grouped["keyEvents_form_start"] / grouped["sessions"] * 100).fillna(0.0).round(2)
+    grouped["cvr_submit"] = (grouped["keyEvents_application_submit"] / grouped["sessions"] * 100).fillna(0.0).round(2)
+
+    return grouped
+
+def get_ad_timeseries(
+    df_ads: pd.DataFrame,
+    term_id: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+) -> pd.DataFrame:
+    """
+    指定条件（募集回ID・期間）で絞り込んだ広告媒体別の日次推移データを集計する (要件 M-2 対応)
+    """
+    df = df_ads.copy()
+    if term_id and term_id != "すべての募集回":
+        df = df[df["term_id"] == term_id]
+    if start_date:
+        df = df[df["date"] >= pd.to_datetime(start_date)]
+    if end_date:
+        df = df[df["date"] <= pd.to_datetime(end_date)]
+
+    grouped = df.groupby(["date", "platform"]).agg({
+        "impressions": "sum",
+        "clicks": "sum",
+        "cost_jpy": "sum",
+        "platform_conversions": "sum"
+    }).reset_index()
+
+    # CTR, CPC, 媒体CPAの計算
+    grouped["ctr"] = (grouped["clicks"] / grouped["impressions"] * 100).fillna(0.0).round(2)
+    grouped["cpc"] = (grouped["cost_jpy"] / grouped["clicks"]).fillna(0.0).round(1)
+    grouped["cpa"] = (grouped["cost_jpy"] / grouped["platform_conversions"]).fillna(0.0).round(0)
+
+    return grouped
+
