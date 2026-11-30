@@ -116,16 +116,44 @@ with tab1:
         for idx, (_, row) in enumerate(recruiting_courses.iterrows()):
             with col_alert1 if idx % 2 == 0 else col_alert2:
                 is_danger = "警告" in row["pace"] or "遅れ" in row["pace"]
-                badge_color = "red" if is_danger else "green"
+                badge_color = "#d9534f" if is_danger else "#5cb85c"
+                bg_color = "#fff2f2" if is_danger else "#f2faf2"
                 st.markdown(f"""
-                <div style="border: 2px solid {badge_color}; border-radius: 8px; padding: 12px; margin-bottom: 10px;">
-                    <h4>{row['course_name']} ({row['term_id']}) - <span style="color: {badge_color};">{row['pace']}</span></h4>
-                    <p><b>進捗:</b> {row['total_applications']}件 / 目標 {row['target_applications']}件 (達成率 {row['achievement_rate']}%)<br>
-                    <b>残り日数:</b> {row['remaining_days']}日 ｜ <b>CPA:</b> 約 {int(row['cpa']):,}円</p>
+                <div style="border: 2px solid {badge_color}; background-color: {bg_color}; border-radius: 8px; padding: 12px; margin-bottom: 10px;">
+                    <h4 style="margin:0; color: {badge_color};">📢 {row['course_name']} ({row['term_id']}) ｜ {row['pace']}</h4>
+                    <p style="margin: 6px 0 0 0; font-size: 0.95rem;">
+                    <b>申込実績:</b> {row['total_applications']}件 / 目標 {row['target_applications']}件 (<b>達成率 {row['achievement_rate']}%</b>)<br>
+                    <b>期間進捗:</b> 募集日数経過率 <b>{row['period_progress_rate']}%</b> (残り {row['remaining_days']}日)<br>
+                    <b>獲得単価 (CPA):</b> 約 {int(row['cpa']):,}円 ｜ <b>広告費消化率:</b> {row['budget_usage_rate']}%
+                    </p>
                 </div>
                 """, unsafe_allow_html=True)
 
+    # 判定基準・根拠の明示（要件 M-3 対応）
+    with st.expander("💡 【受注者提案】進捗ペース・アラート判定の基準と根拠（クリックで展開）", expanded=True):
+        st.markdown("""
+        本アプリでは、発注書要件（M-3）に基づき、運用の現場担当者が直感的に判断できるよう以下の **「進捗ペース判定基準」** を提案・採用しています。
+
+        ##### 1. なぜ「達成率」だけでなく「期間経過率」とのギャップを見るのか（根拠）
+        * 単に「達成率50%」であっても、募集開始直後なら「大幅な前倒し好調」であり、募集終了3日前なら「未達の危機」です。
+        * そこで、**「募集期間の経過割合（日数ベース）」に対して「申込の達成割合」が先行しているか・遅れているか** を評価軸としています。
+        * **計算式**: `ペース乖離度 (Gap) ＝ 目標達成率(%) － 募集期間経過率(%)`
+
+        ##### 2. ペース判定のしきい値基準
+        | 判定ラベル | 条件（ペース乖離度 Gap） | 状態と推奨アクション |
+        | :--- | :--- | :--- |
+        | 🟢 **好調 (前倒し)** | `Gap ≧ +5.0%` | 計画ペースを前倒しで達成中。広告効果が非常に高い状態です。 |
+        | 🟢 **順調 (予定通り)** | `-5.0% ≦ Gap ＜ +5.0%` | 募集日数の進み具合とほぼ同じペースで申込が集まっています。 |
+        | 🟡 **要注意 (やや遅れ)**| `-15.0% ≦ Gap ＜ -5.0%` | ペースが遅延傾向。追加の広告出稿やメルマガ配信の検討を推奨します。 |
+        | 🔴 **警告 (大幅遅れ)** | `Gap ＜ -15.0%` | 目標に対して大幅に遅延。LP改修や広告ターゲットの見直しなど緊急対策が必要です。 |
+
+        ##### 3. 獲得単価（CPA）の算出基準（要件 M-2 根拠）
+        * **算出式**: `累計広告費用 (ads_daily.csv) ÷ システム確定申込数 (applications_daily.csv)`
+        * **根拠**: GA4のコンバージョン数はCookie同意や計測漏れで実際より少なくカウントされるため、ビジネス投資対効果の正確な指標として「申込システムの確定実数」を採用しています。
+        """)
+
     # 比較グラフ: 目標 vs 実績申込数
+
     fig_summary = go.Figure()
     fig_summary.add_trace(go.Bar(
         x=filtered_summary["term_id"],
