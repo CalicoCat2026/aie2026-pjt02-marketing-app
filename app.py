@@ -131,7 +131,7 @@ with tab1:
                 """, unsafe_allow_html=True)
 
     # 判定基準・根拠の明示（要件 M-3 対応）
-    with st.expander("💡 【受注者提案】進捗ペース・アラート判定の基準と根拠（クリックで展開）", expanded=True):
+    with st.expander("💡 【受注者提案】進捗ペース・アラート判定の基準と根拠（クリックで展開）", expanded=False):
         st.markdown("""
         本アプリでは、発注書要件（M-3）に基づき、運用の現場担当者が直感的に判断できるよう以下の **「進捗ペース判定基準」** を提案・採用しています。
 
