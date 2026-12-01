@@ -299,15 +299,18 @@ def get_funnel_summary(
 def get_ad_timeseries(
     df_ads: pd.DataFrame,
     term_id: Optional[str] = None,
+    term_ids: Optional[list] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None
 ) -> pd.DataFrame:
     """
-    指定条件（募集回ID・期間）で絞り込んだ広告媒体別の日次推移データを集計する (要件 M-2 対応)
+    指定条件（募集回ID・募集回リスト・期間）で絞り込んだ広告媒体別の日次推移データを集計する (要件 M-2 対応)
     """
     df = df_ads.copy()
     if term_id and term_id != "すべての募集回":
         df = df[df["term_id"] == term_id]
+    elif term_ids is not None:
+        df = df[df["term_id"].isin(term_ids)]
     if start_date:
         df = df[df["date"] >= pd.to_datetime(start_date)]
     if end_date:

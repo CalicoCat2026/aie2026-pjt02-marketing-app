@@ -51,19 +51,71 @@ def get_cached_data():
 df_courses, df_ga4, df_ads, df_apps = get_cached_data()
 
 # ==============================================================================
-# サイドバー: 共通フィルター & データ定義ヘルプ
+# メイン画面ヘッダー & タブ切り替え (サイドバー連動のため先に評価)
+# ==============================================================================
+TAB_OPTIONS = [
+    "🎯 1. 目標進捗・ギャップ可視化 (M-3)",
+    "📊 2. 流入・時系列分析 (M-2 / 自由可視化)",
+    "🔻 3. ファネル・転換率分析 (R-1)",
+    "📢 4. 広告パフォーマンス (M-2 / CPA分析)",
+    "🔄 5. データ管理・更新 (M-4 / R-2)",
+]
+
+if "active_tab" not in st.session_state:
+    st.session_state["active_tab"] = TAB_OPTIONS[0]
+
+st.title("📈 講座LP マーケティング数値管理ダッシュボード")
+
+selected_tab = st.segmented_control(
+    "表示メニュー",
+    options=TAB_OPTIONS,
+    default=st.session_state["active_tab"],
+    selection_mode="single",
+    label_visibility="collapsed",
+    key="tab_selector"
+)
+if selected_tab is not None:
+    st.session_state["active_tab"] = selected_tab
+active_tab = st.session_state["active_tab"]
+
+# タブ別のサイドバー有効/無効ルール
+enable_course = active_tab != TAB_OPTIONS[4]
+enable_term = active_tab in (TAB_OPTIONS[0], TAB_OPTIONS[3])
+enable_date = active_tab in (TAB_OPTIONS[1], TAB_OPTIONS[2], TAB_OPTIONS[3])
+
+# ==============================================================================
+# サイドバー: 共通フィルター & データ定義ヘルプ (タブに応じて自動制御)
 # ==============================================================================
 st.sidebar.title("🎛️ コントロールパネル")
 
 # 1. 講座・募集回フィルター
 course_list = ["すべての講座"] + sorted(df_courses["course_name"].unique().tolist())
-selected_course = st.sidebar.selectbox("対象講座を選択", course_list)
+selected_course = st.sidebar.selectbox(
+    "対象講座を選択",
+    course_list,
+    disabled=not enable_course
+)
+if not enable_course:
+    st.sidebar.caption("※ このタブでは講座絞り込みは使用しません")
 
 if selected_course != "すべての講座":
     available_terms = df_courses[df_courses["course_name"] == selected_course]["term_id"].unique().tolist()
-    selected_term = st.sidebar.selectbox("募集回を選択", ["すべての募集回"] + available_terms)
 else:
+    available_terms = []
+
+term_disabled = (not enable_term) or (selected_course == "すべての講座")
+term_options = ["すべての募集回"] + available_terms
+selected_term = st.sidebar.selectbox(
+    "募集回を選択",
+    term_options,
+    disabled=term_disabled
+)
+if term_disabled:
     selected_term = "すべての募集回"
+    if not enable_term:
+        st.sidebar.caption("※ このタブでは募集回絞り込みは使用しません")
+    else:
+        st.sidebar.caption("※ 対象講座を選ぶと募集回を指定できます")
 
 # 2. 期間フィルター
 min_date = df_ga4["date"].min().date()
@@ -72,8 +124,11 @@ date_range = st.sidebar.date_input(
     "分析期間を選択",
     value=(min_date, max_date),
     min_value=min_date,
-    max_value=max_date
+    max_value=max_date,
+    disabled=not enable_date
 )
+if not enable_date:
+    st.sidebar.caption("※ このタブでは分析期間指定は使用しません")
 
 start_date = date_range[0] if len(date_range) > 0 else min_date
 end_date = date_range[1] if len(date_range) > 1 else max_date
@@ -84,36 +139,28 @@ with st.sidebar.expander("📖 データ定義・説明 (READMEプレビュー)"
     readme_text = data_loader.load_data_readme()
     st.markdown(readme_text)
 
-# ==============================================================================
-# メイン画面ヘッダー
-# ==============================================================================
-st.title("📈 講座LP マーケティング数値管理ダッシュボード")
-st.caption(f"データ集計基準日: 2026年10月31日 ｜ 選択期間: {start_date} 〜 {end_date}")
-
-# タブ分割による直感的なUI (要件 2-②)
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🎯 1. 目標進捗・ギャップ可視化 (M-3)",
-    "📊 2. 流入・時系列分析 (M-2 / 自由可視化)",
-    "🔻 3. ファネル・転換率分析 (R-1)",
-    "📢 4. 広告パフォーマンス (M-2 / CPA分析)",
-    "🔄 5. データ管理・更新 (M-4 / R-2)"
-])
+if enable_date:
+    st.caption(f"データ集計基準日: 2026年10月31日 ｜ 選択期間: {start_date} 〜 {end_date}")
+else:
+    st.caption("データ集計基準日: 2026年10月31日")
+st.markdown("---")
 
 # ==============================================================================
 # タブ 1: 目標進捗・ギャップ可視化 (要件 M-3)
 # ==============================================================================
-with tab1:
+if active_tab == TAB_OPTIONS[0]:
     st.header("🎯 講座ごとの目標達成進捗・ペース判定")
     st.write("各講座の目標申込数に対する現在実績、進捗ペース、CPA、広告予算消化率を一覧で確認できます。")
 
     # サマリー集計
     summary_df = data_loader.calculate_course_summary(df_courses, df_apps, df_ads, current_date="2026-10-31")
 
-    # フィルター適用
+    # フィルター適用 (講座・募集回)
+    filtered_summary = summary_df
     if selected_course != "すべての講座":
-        filtered_summary = summary_df[summary_df["course_name"] == selected_course]
-    else:
-        filtered_summary = summary_df
+        filtered_summary = filtered_summary[filtered_summary["course_name"] == selected_course]
+    if selected_term != "すべての募集回":
+        filtered_summary = filtered_summary[filtered_summary["term_id"] == selected_term]
 
     # 募集中講座のハイライトアラート
     recruiting_courses = filtered_summary[filtered_summary["status"] == "募集中"]
@@ -216,7 +263,7 @@ with tab1:
 # ==============================================================================
 # タブ 2: 流入・時系列分析 (要件 M-2 / 自由可視化 1-①)
 # ==============================================================================
-with tab2:
+elif active_tab == TAB_OPTIONS[1]:
     st.header("📊 流入チャネル別のアクセス・キーイベント推移")
     st.write("GA4データを元に、流入経路ごとのアクセス数、申込フォーム遷移数、CVRの推移を自由度高く可視化します。")
 
@@ -313,9 +360,21 @@ with tab2:
 # ==============================================================================
 # タブ 3: ファネル・転換率分析 (推奨要件 R-1)
 # ==============================================================================
-with tab3:
+elif active_tab == TAB_OPTIONS[2]:
     st.header("🔻 キーイベント別 ファネル・転換率分析 (R-1)")
     st.write("「LP到達 ➔ 申込フォーム遷移（申込ボタンクリック） ➔ 本申込完了」のステップごとの転換率と推移をチャネル別に分析します。")
+
+    if selected_course != "すべての講座":
+        selected_lp = df_courses[df_courses["course_name"] == selected_course]["landing_page"].iloc[0]
+    else:
+        selected_lp = "すべてのLP"
+
+    ga4_ts = data_loader.get_channel_timeseries(
+        df_ga4,
+        landing_page=selected_lp,
+        start_date=str(start_date),
+        end_date=str(end_date)
+    )
 
     # 対象チャネルの絞り込み
     funnel_channels_all = sorted(df_ga4["sessionDefaultChannelGroup"].unique().tolist())
@@ -471,14 +530,15 @@ with tab3:
 # ==============================================================================
 # タブ 4: 広告パフォーマンス (要件 M-2 / CPA分析)
 # ==============================================================================
-with tab4:
+elif active_tab == TAB_OPTIONS[3]:
     st.header("📢 広告媒体別の実績と費用の推移")
     st.write("Google広告、Meta広告、X広告の費用、クリック数、媒体コンバージョン、CPAの推移を確認できます。")
 
-    # 広告時系列データの集計
+    # 広告時系列データの集計（講座・募集回・期間すべてに対応）
     ads_ts = data_loader.get_ad_timeseries(
         df_ads,
         term_id=selected_term,
+        term_ids=available_terms if (selected_course != "すべての講座" and selected_term == "すべての募集回") else None,
         start_date=str(start_date),
         end_date=str(end_date)
     )
@@ -539,7 +599,7 @@ with tab4:
 # ==============================================================================
 # タブ 5: データ管理・更新 (要件 M-4 / 推奨要件 R-2)
 # ==============================================================================
-with tab5:
+elif active_tab == TAB_OPTIONS[4]:
     st.header("🔄 データ管理・日次・週次更新 (M-4 / R-2)")
     st.write("CSVファイルのアップロードによる日次・週次データの取り込み（検証・バックアップ付き）および、講座目標マスタのノーコード編集を行えます。")
 
