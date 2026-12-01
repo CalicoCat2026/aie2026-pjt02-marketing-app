@@ -10,10 +10,11 @@ import plotly.graph_objects as go
 from datetime import datetime
 
 try:
-    from app import data_loader, data_updater
+    from app import data_loader, data_updater, ai_insights
 except ImportError:
     import data_loader
     import data_updater
+    import ai_insights
 
 # ページ設定
 st.set_page_config(
@@ -59,7 +60,8 @@ TAB_OPTIONS = [
     "📊 3. 流入・時系列分析 (M-2 / 自由可視化)",
     "🔻 4. ファネル・転換率分析 (R-1)",
     "📢 5. 広告パフォーマンス (M-2 / CPA分析)",
-    "🔄 6. データ管理・更新 (M-4 / R-2)",
+    "🤖 6. AIインサイト要約 (O-2)",
+    "🔄 7. データ管理・更新 (M-4 / R-2)",
 ]
 
 if "active_tab" not in st.session_state or st.session_state["active_tab"] not in TAB_OPTIONS:
@@ -80,7 +82,7 @@ if selected_tab is not None:
 active_tab = st.session_state["active_tab"]
 
 # タブ別のサイドバー有効/無効ルール
-enable_course = active_tab != TAB_OPTIONS[5]
+enable_course = active_tab not in (TAB_OPTIONS[5], TAB_OPTIONS[6])
 enable_term = active_tab in (TAB_OPTIONS[0], TAB_OPTIONS[1], TAB_OPTIONS[4])
 enable_date = active_tab in (TAB_OPTIONS[2], TAB_OPTIONS[3], TAB_OPTIONS[4])
 
@@ -773,9 +775,101 @@ elif active_tab == TAB_OPTIONS[4]:
         st.info("選択された条件の広告データはありません。")
 
 # ==============================================================================
-# タブ 6: データ管理・更新 (要件 M-4 / 推奨要件 R-2)
+# タブ 6: AIインサイト要約 (任意要件 O-2)
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[5]:
+    st.header("🤖 AI（Gemini）によるインサイト自動要約 (O-2)")
+    st.write("前週比（直近7日 vs 前週7日）および目標対比の傾向を分析し、「注力すべきチャネル」「特筆すべき数値の変化」を自然言語で要約します。")
+
+    # APIキー確認 (M-6: 環境変数管理)
+    env_key_exists = bool(ai_insights.get_gemini_api_key())
+    col_api1, col_api2 = st.columns([2, 1])
+    with col_api1:
+        if env_key_exists:
+            st.success("✅ 環境変数（`.env`）から Gemini API キーを安全に読み込み済みです。")
+            temp_api_key = ""
+        else:
+            st.info("ℹ️ `.env` に `GEMINI_API_KEY` が未設定のため、現在は確定数値ベースの自動要約モードで動作します。Gemini API を試す場合は右欄に一時入力してください（保存されません）。")
+            temp_api_key = st.text_input("Gemini API キー（任意・一時入力用）", type="password", key="temp_gemini_key")
+    with col_api2:
+        model_choice = st.selectbox("使用モデル", ["gemini-2.5-flash", "gemini-2.5-pro"], key="gemini_model_select")
+
+    # 事前集計ペイロードの作成（ハルシネーション防止）
+    summary_for_ai = data_loader.calculate_course_summary(df_courses, df_apps, df_ads, current_date="2026-10-31")
+    payload = ai_insights.build_insight_payload(
+        df_courses, df_ga4, df_ads, df_apps, summary_for_ai, current_date="2026-10-31"
+    )
+
+    if st.button("✨ 最新データからインサイト要約を生成する", type="primary", key="run_ai_insight"):
+        with st.spinner("データを分析して要約を生成しています..."):
+            try:
+                insight_text, mode = ai_insights.generate_ai_insight(
+                    payload, api_key=temp_api_key, model_name=model_choice
+                )
+                st.session_state["ai_insight_text"] = insight_text
+                st.session_state["ai_insight_mode"] = mode
+            except Exception as exc:
+                st.error(f"Gemini API 呼び出し中にエラーが発生しました: {exc}")
+                st.session_state["ai_insight_text"] = ai_insights.generate_rule_based_insight(payload)
+                st.session_state["ai_insight_mode"] = "rule_based"
+
+    # 初回表示時は自動でルールベース要約を生成して見せる
+    if "ai_insight_text" not in st.session_state:
+        st.session_state["ai_insight_text"] = ai_insights.generate_rule_based_insight(payload)
+        st.session_state["ai_insight_mode"] = "rule_based"
+
+    insight_text = st.session_state["ai_insight_text"]
+    insight_mode = st.session_state.get("ai_insight_mode", "rule_based")
+
+    # 要約結果の表示
+    mode_badge = "🤖 Gemini API 生成" if insight_mode == "gemini" else "📐 確定数値ルールベース生成"
+    st.markdown(f"**生成エンジン:** `{mode_badge}`")
+    with st.container(border=True):
+        st.markdown(insight_text)
+
+    # 保存・コピペ用ダウンロードボタン
+    st.download_button(
+        label="💾 この要約レポートをMarkdownファイルとして保存",
+        data=insight_text.encode("utf-8"),
+        file_name=f"ai_marketing_insight_{datetime.now().strftime('%Y%m%d')}.md",
+        mime="text/markdown",
+        key="dl_ai_insight"
+    )
+
+    st.markdown("---")
+
+    # 要約が数値と食い違わないかの確認方法（O-2 補足要件）
+    st.subheader("🔍 要約と数値の食い違い確認・検証（ハルシネーション対策）")
+    verify_res = ai_insights.verify_insight_numbers(insight_text, payload)
+
+    vc1, vc2, vc3 = st.columns(3)
+    with vc1:
+        st.metric("要約内の数値抽出数", f"{verify_res['total_extracted']} 箇所")
+    with vc2:
+        st.metric("元データとの一致数", f"{verify_res['matched_count']} 箇所")
+    with vc3:
+        st.metric("数値整合率", f"{verify_res['match_rate_pct']}%")
+
+    with st.expander("📖 数値の食い違いを防ぐ3つの確認方法と照合詳細（クリックで展開）", expanded=False):
+        st.markdown("""
+        本アプリでは、O-2要件の「要約が数値と食い違わないかの確認方法」として以下の3重チェックを実装しています：
+        1. **Grounding（計算をLLMにさせない）**: Python（Pandas）で事前集計・検証済みの確定数値JSONのみをプロンプトに渡し、LLMによる足し算・割り算ミスを防いでいます。
+        2. **自動数値照合チェック（プログラム検証）**: 生成された要約文から単位付き数値（`%`, `件`, `円`, `pt` 等）を正規表現で自動抽出し、元データJSON内の数値と一致するかを自動照合しています。
+        3. **根拠テーブルとの目視クロスチェック**: 下表の「根拠データ（前週比・目標対比）」を画面上に並記し、運用担当者が即座に裏付けを確認できるようにしています。
+        """)
+        if verify_res["details"]:
+            st.dataframe(pd.DataFrame(verify_res["details"]), use_container_width=True, hide_index=True)
+
+    with st.expander("📊 根拠データ（前週比チャネル集計・広告媒体集計）を見る", expanded=False):
+        st.markdown("**① 流入チャネル別 前週比（直近7日 vs 前週7日）**")
+        st.dataframe(pd.DataFrame(payload["channel_wow"]), use_container_width=True, hide_index=True)
+        st.markdown("**② 広告媒体別 前週比（直近7日 vs 前週7日）**")
+        st.dataframe(pd.DataFrame(payload["ad_platform_wow"]), use_container_width=True, hide_index=True)
+
+# ==============================================================================
+# タブ 7: データ管理・更新 (要件 M-4 / 推奨要件 R-2)
+# ==============================================================================
+elif active_tab == TAB_OPTIONS[6]:
     st.header("🔄 データ管理・日次・週次更新 (M-4 / R-2)")
     st.write("CSVファイルのアップロードによる日次・週次データの取り込み（検証・バックアップ付き）および、講座目標マスタのノーコード編集を行えます。")
 
