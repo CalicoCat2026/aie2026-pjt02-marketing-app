@@ -12,5 +12,6 @@ reference_marketing_dashboard/
 # VS Code設定
 .vscode/
 
-# 一時ファイル
+# 一時ファイル・データバックアップ
 *.tmp
+data/backups/

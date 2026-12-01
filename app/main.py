@@ -1,5 +1,5 @@
 """
-講座LP マーケ数値管理 App (app.py)
+講座LP マーケ数値管理 App (app/main.py)
 東京大学松尾・岩澤研究室 AIエンジニアリング実践講座 2026 最終課題 (PJT02)
 """
 
@@ -9,7 +9,11 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime
 
-import data_loader
+try:
+    from app import data_loader, data_updater
+except ImportError:
+    import data_loader
+    import data_updater
 
 # ページ設定
 st.set_page_config(
@@ -87,11 +91,12 @@ st.title("📈 講座LP マーケティング数値管理ダッシュボード")
 st.caption(f"データ集計基準日: 2026年10月31日 ｜ 選択期間: {start_date} 〜 {end_date}")
 
 # タブ分割による直感的なUI (要件 2-②)
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "🎯 1. 目標進捗・ギャップ可視化 (M-3)",
     "📊 2. 流入・時系列分析 (M-2 / 自由可視化)",
     "🔻 3. ファネル・転換率分析 (R-1)",
-    "📢 4. 広告パフォーマンス (M-2 / CPA分析)"
+    "📢 4. 広告パフォーマンス (M-2 / CPA分析)",
+    "🔄 5. データ管理・更新 (M-4 / R-2)"
 ])
 
 # ==============================================================================
@@ -530,6 +535,126 @@ with tab4:
         )
     else:
         st.info("選択された条件の広告データはありません。")
+
+# ==============================================================================
+# タブ 5: データ管理・更新 (要件 M-4 / 推奨要件 R-2)
+# ==============================================================================
+with tab5:
+    st.header("🔄 データ管理・日次・週次更新 (M-4 / R-2)")
+    st.write("CSVファイルのアップロードによる日次・週次データの取り込み（検証・バックアップ付き）および、講座目標マスタのノーコード編集を行えます。")
+
+    # 1. 現在のデータ状態・品質チェック
+    st.subheader("1️⃣ 現在のデータ品質ステータス")
+    status_dict = data_updater.check_all_existing_data()
+    status_rows = []
+    for dtype, info in status_dict.items():
+        status_rows.append({
+            "データ種別": info["label"],
+            "状態": "✅ 正常" if info["is_valid"] else "❌ 要確認",
+            "行数": f"{info['rows']:,} 行",
+            "収録期間": info["date_range"],
+            "警告・エラー": " / ".join(info["errors"] + info["warnings"]) if (info["errors"] or info["warnings"]) else "なし"
+        })
+    st.dataframe(pd.DataFrame(status_rows), use_container_width=True, hide_index=True)
+
+    st.markdown("---")
+
+    # 2. CSVアップロードによるデータ更新 (M-4)
+    st.subheader("2️⃣ 日次・週次データの取り込み・更新 (M-4)")
+    st.caption("新しい日次・週次CSVファイルをアップロードすると、必須列・日付形式・異常値を自動検証したうえで安全に統合します（更新前に `data/backups/` へ自動バックアップされます）。")
+
+    up_col1, up_col2 = st.columns([1, 2])
+    with up_col1:
+        target_dtype = st.selectbox(
+            "更新対象のデータ種別を選択",
+            options=list(data_updater.DATASET_SCHEMAS.keys()),
+            format_func=lambda k: data_updater.DATASET_SCHEMAS[k]["label"],
+            key="upload_dtype"
+        )
+        replace_mode = st.checkbox(
+            "既存データをすべて置き換える（通常はOFF＝同日・同キーを上書き追記）",
+            value=(target_dtype == "course_master"),
+            key="upload_replace"
+        )
+
+    with up_col2:
+        uploaded_file = st.file_uploader(
+            "CSVファイルを選択（UTF-8）",
+            type=["csv"],
+            key="csv_uploader"
+        )
+
+    if uploaded_file is not None:
+        try:
+            new_df = pd.read_csv(uploaded_file)
+            is_valid, errs, warns = data_updater.validate_dataframe(new_df, target_dtype)
+
+            if is_valid:
+                st.success(f"✅ 検証OK: {len(new_df):,} 行のデータが仕様に適合しています。")
+                for w in warns:
+                    st.warning(f"⚠️ 警告: {w}")
+                with st.expander("取り込みデータのプレビュー（先頭5行）", expanded=True):
+                    st.dataframe(new_df.head(5), use_container_width=True, hide_index=True)
+
+                if st.button("🚀 検証済みデータを反映・保存する", type="primary", key="apply_csv_btn"):
+                    res = data_updater.merge_and_save_dataset(
+                        new_df,
+                        target_dtype,
+                        replace_all=replace_mode,
+                        create_backup=True
+                    )
+                    if res["success"]:
+                        st.cache_data.clear()
+                        st.success(
+                            f"🎉 更新が完了しました！ ({res['before_rows']:,}行 ➔ {res['after_rows']:,}行 / 純増 {res['net_added_rows']:+,}行)"
+                        )
+                        if res["backup_path"]:
+                            st.caption(f"バックアップ保存先: `{res['backup_path']}`")
+                        st.info("画面全体へ反映するため、必要に応じてページを再読み込み（Rerun）してください。")
+                    else:
+                        for e in res["errors"]:
+                            st.error(f"❌ 保存エラー: {e}")
+            else:
+                st.error("❌ データ検証に失敗しました。以下のエラーを修正してください。")
+                for e in errs:
+                    st.error(f"• {e}")
+        except Exception as exc:
+            st.error(f"❌ CSV読み込み中にエラーが発生しました: {exc}")
+
+    st.markdown("---")
+
+    # 3. 講座目標マスタのノーコード編集・新規追加 (R-2)
+    st.subheader("3️⃣ 講座目標マスタの追加・目標値変更 (R-2)")
+    st.caption("コードや設定ファイルを直接編集することなく、表のセルをダブルクリックして目標申込数・広告予算の変更や、最下行（＋）からの新しい講座の追加ができます。")
+
+    editable_courses = df_courses.copy()
+    edited_courses = st.data_editor(
+        editable_courses,
+        num_rows="dynamic",
+        use_container_width=True,
+        column_config={
+            "course_id": st.column_config.TextColumn("講座ID", required=True),
+            "course_name": st.column_config.TextColumn("講座名", required=True),
+            "landing_page": st.column_config.TextColumn("LPパス", required=True),
+            "term_id": st.column_config.TextColumn("募集回ID", required=True),
+            "term_name": st.column_config.TextColumn("募集回名称", required=True),
+            "recruitment_start": st.column_config.DateColumn("募集開始日", format="YYYY-MM-DD", required=True),
+            "recruitment_end": st.column_config.DateColumn("募集終了日", format="YYYY-MM-DD", required=True),
+            "course_start": st.column_config.DateColumn("開講日", format="YYYY-MM-DD", required=True),
+            "target_applications": st.column_config.NumberColumn("目標申込数", min_value=1, step=1, required=True),
+            "ad_budget_jpy": st.column_config.NumberColumn("広告予算(円)", min_value=0, step=10000, required=True),
+        },
+        key="course_master_editor"
+    )
+
+    if st.button("💾 講座目標マスタの変更を保存する", key="save_course_master_btn"):
+        res_master = data_updater.save_course_master(edited_courses, create_backup=True)
+        if res_master["success"]:
+            st.cache_data.clear()
+            st.success(f"🎉 講座目標マスタを保存しました！（全 {res_master['after_rows']} 件）")
+        else:
+            for e in res_master["errors"]:
+                st.error(f"❌ マスタ保存エラー: {e}")
 
 # フッター
 st.markdown("---")

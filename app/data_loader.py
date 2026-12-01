@@ -7,7 +7,8 @@ import os
 import pandas as pd
 from typing import Dict, Tuple, Optional
 
-DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(BASE_DIR, "data")
 
 # 項目名 ➔ 日本語説明ラベルのマッピング辞書 (要件 3-① 対応)
 COLUMN_LABELS: Dict[str, str] = {
