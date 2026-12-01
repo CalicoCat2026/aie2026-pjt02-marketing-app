@@ -43,8 +43,10 @@ COLUMN_LABELS: Dict[str, str] = {
     # 申込実績 (applications_daily.csv)
     "applications": "本申込数（システム確定実数）",
     # 計算指標
+    "cvr_form": "LP→フォーム遷移率 (%)",
     "cvr_click_to_form": "LP→フォーム遷移率 (%)",
     "cvr_form_to_submit": "フォーム→本申込完了率 (%)",
+    "cvr_submit": "総合CVR：LP→申込完了 (%)",
     "overall_cvr": "総合CVR (%)",
     "cpa": "CPA（獲得単価・円）",
     "achievement_rate": "目標達成率 (%)",
@@ -212,10 +214,86 @@ def get_channel_timeseries(
     }).reset_index()
 
     # CVR（転換率）の計算
-    grouped["cvr_form"] = (grouped["keyEvents_form_start"] / grouped["sessions"] * 100).fillna(0.0).round(2)
-    grouped["cvr_submit"] = (grouped["keyEvents_application_submit"] / grouped["sessions"] * 100).fillna(0.0).round(2)
+    grouped["cvr_form"] = (
+        (grouped["keyEvents_form_start"] / grouped["sessions"].replace(0, pd.NA)) * 100
+    ).fillna(0.0).astype(float).round(2)
+    grouped["cvr_form_to_submit"] = (
+        (grouped["keyEvents_application_submit"] / grouped["keyEvents_form_start"].replace(0, pd.NA)) * 100
+    ).fillna(0.0).astype(float).round(2)
+    grouped["cvr_submit"] = (
+        (grouped["keyEvents_application_submit"] / grouped["sessions"].replace(0, pd.NA)) * 100
+    ).fillna(0.0).astype(float).round(2)
 
     return grouped
+
+def get_funnel_summary(
+    df_ga4: pd.DataFrame,
+    landing_page: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    channels: Optional[list] = None
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    キーイベント別のファネル分析データを集計する (推奨要件 R-1 対応)
+    戻り値: (全体ファネルDataFrame, チャネル別ファネルDataFrame)
+    """
+    df = df_ga4.copy()
+    if landing_page and landing_page != "すべてのLP":
+        df = df[df["landingPage"] == landing_page]
+    if start_date:
+        df = df[df["date"] >= pd.to_datetime(start_date)]
+    if end_date:
+        df = df[df["date"] <= pd.to_datetime(end_date)]
+    if channels:
+        df = df[df["sessionDefaultChannelGroup"].isin(channels)]
+
+    if df.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    # 1. 全体ファネルの集計
+    total_sessions = int(df["sessions"].sum())
+    total_form = int(df["keyEvents_form_start"].sum())
+    total_submit = int(df["keyEvents_application_submit"].sum())
+
+    overall_funnel = pd.DataFrame([
+        {
+            "stage": "1. LP到達 (セッション数)",
+            "count": total_sessions,
+            "step_cvr": 100.0,
+            "total_cvr": 100.0,
+        },
+        {
+            "stage": "2. 申込フォーム遷移",
+            "count": total_form,
+            "step_cvr": round((total_form / total_sessions * 100), 2) if total_sessions > 0 else 0.0,
+            "total_cvr": round((total_form / total_sessions * 100), 2) if total_sessions > 0 else 0.0,
+        },
+        {
+            "stage": "3. 本申込完了 (GA4計測)",
+            "count": total_submit,
+            "step_cvr": round((total_submit / total_form * 100), 2) if total_form > 0 else 0.0,
+            "total_cvr": round((total_submit / total_sessions * 100), 2) if total_sessions > 0 else 0.0,
+        },
+    ])
+
+    # 2. チャネル別ファネルの集計
+    ch_df = df.groupby("sessionDefaultChannelGroup", as_index=False).agg({
+        "sessions": "sum",
+        "keyEvents_form_start": "sum",
+        "keyEvents_application_submit": "sum",
+    })
+    ch_df["cvr_click_to_form"] = (
+        (ch_df["keyEvents_form_start"] / ch_df["sessions"].replace(0, pd.NA)) * 100
+    ).fillna(0.0).astype(float).round(2)
+    ch_df["cvr_form_to_submit"] = (
+        (ch_df["keyEvents_application_submit"] / ch_df["keyEvents_form_start"].replace(0, pd.NA)) * 100
+    ).fillna(0.0).astype(float).round(2)
+    ch_df["overall_cvr"] = (
+        (ch_df["keyEvents_application_submit"] / ch_df["sessions"].replace(0, pd.NA)) * 100
+    ).fillna(0.0).astype(float).round(2)
+
+    ch_df = ch_df.sort_values("sessions", ascending=False).reset_index(drop=True)
+    return overall_funnel, ch_df
 
 def get_ad_timeseries(
     df_ads: pd.DataFrame,

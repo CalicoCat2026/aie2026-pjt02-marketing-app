@@ -87,10 +87,11 @@ st.title("📈 講座LP マーケティング数値管理ダッシュボード")
 st.caption(f"データ集計基準日: 2026年10月31日 ｜ 選択期間: {start_date} 〜 {end_date}")
 
 # タブ分割による直感的なUI (要件 2-②)
-tab1, tab2, tab3 = st.tabs([
+tab1, tab2, tab3, tab4 = st.tabs([
     "🎯 1. 目標進捗・ギャップ可視化 (M-3)",
     "📊 2. 流入・時系列分析 (M-2 / 自由可視化)",
-    "📢 3. 広告パフォーマンス (M-2 / CPA分析)"
+    "🔻 3. ファネル・転換率分析 (R-1)",
+    "📢 4. 広告パフォーマンス (M-2 / CPA分析)"
 ])
 
 # ==============================================================================
@@ -238,7 +239,8 @@ with tab2:
                 ("keyEvents_form_start", "申込フォーム遷移数"),
                 ("keyEvents_application_submit", "本申込数（GA4計測）"),
                 ("cvr_form", "LP→フォーム遷移率 (%)"),
-                ("cvr_submit", "フォーム→申込完了率 (%)")
+                ("cvr_form_to_submit", "フォーム→本申込完了率 (%)"),
+                ("cvr_submit", "総合CVR：LP→申込完了 (%)")
             ],
             format_func=lambda x: x[1]
         )[0]
@@ -285,8 +287,9 @@ with tab2:
             "engagedSessions": "エンゲージメント数",
             "keyEvents_form_start": "フォーム遷移数",
             "keyEvents_application_submit": "本申込数(GA4)",
-            "cvr_form": "フォーム遷移率(%)",
-            "cvr_submit": "申込完了率(%)"
+            "cvr_form": "LP→フォーム遷移率(%)",
+            "cvr_form_to_submit": "フォーム→申込完了率(%)",
+            "cvr_submit": "総合CVR(%)"
         })
         st.dataframe(table_ga4, use_container_width=True, hide_index=True)
 
@@ -303,9 +306,167 @@ with tab2:
         st.info("条件に一致するデータがありません。期間やチャネルの選択を変更してください。")
 
 # ==============================================================================
-# タブ 3: 広告パフォーマンス (要件 M-2 / CPA分析)
+# タブ 3: ファネル・転換率分析 (推奨要件 R-1)
 # ==============================================================================
 with tab3:
+    st.header("🔻 キーイベント別 ファネル・転換率分析 (R-1)")
+    st.write("「LP到達 ➔ 申込フォーム遷移（申込ボタンクリック） ➔ 本申込完了」のステップごとの転換率と推移をチャネル別に分析します。")
+
+    # 対象チャネルの絞り込み
+    funnel_channels_all = sorted(df_ga4["sessionDefaultChannelGroup"].unique().tolist())
+    funnel_selected_channels = st.multiselect(
+        "🔍 分析対象の流入チャネルを選択",
+        options=funnel_channels_all,
+        default=funnel_channels_all,
+        key="funnel_channels"
+    )
+
+    overall_funnel, ch_funnel = data_loader.get_funnel_summary(
+        df_ga4,
+        landing_page=selected_lp,
+        start_date=str(start_date),
+        end_date=str(end_date),
+        channels=funnel_selected_channels
+    )
+
+    if not overall_funnel.empty and not ch_funnel.empty:
+        # 上段KPIカード: 3段階の総数と各段階の転換率
+        s_count = int(overall_funnel.iloc[0]["count"])
+        f_count = int(overall_funnel.iloc[1]["count"])
+        a_count = int(overall_funnel.iloc[2]["count"])
+        f_cvr = overall_funnel.iloc[1]["step_cvr"]
+        a_cvr = overall_funnel.iloc[2]["step_cvr"]
+        total_cvr = overall_funnel.iloc[2]["total_cvr"]
+
+        fc1, fc2, fc3, fc4 = st.columns(4)
+        with fc1:
+            st.metric("1️⃣ LP到達 (セッション)", f"{s_count:,} 件")
+        with fc2:
+            st.metric("2️⃣ フォーム遷移", f"{f_count:,} 件", f"遷移率 {f_cvr}%")
+        with fc3:
+            st.metric("3️⃣ 本申込 (GA4計測)", f"{a_count:,} 件", f"完了率 {a_cvr}%")
+        with fc4:
+            st.metric("🎯 総合CVR (LP→本申込)", f"{total_cvr}%")
+
+        st.info("ℹ️ **計測仕様の補足**: GA4の本申込数はCookie同意や計測漏れにより、申込システムの実数（`applications_daily.csv`）より少なく計測されます。チャネル間の比較・ボトルネック発見には本タブ（GA4）を活用し、目標進捗にはタブ1の確定実数を使用しています。")
+
+        # 中段: 左＝全体ファネル図、右＝チャネル別転換率比較
+        col_f1, col_f2 = st.columns(2)
+        with col_f1:
+            fig_funnel = go.Figure(go.Funnel(
+                y=overall_funnel["stage"],
+                x=overall_funnel["count"],
+                textposition="inside",
+                textinfo="value+percent initial+percent previous",
+                marker={"color": ["#1f77b4", "#4fa3d1", "#2ca02c"]}
+            ))
+            fig_funnel.update_layout(
+                title=f"全体コンバージョンファネル ({selected_course})",
+                height=420,
+                margin=dict(l=20, r=20, t=40, b=20)
+            )
+            st.plotly_chart(fig_funnel, use_container_width=True)
+
+        with col_f2:
+            ch_melted = ch_funnel.melt(
+                id_vars=["sessionDefaultChannelGroup"],
+                value_vars=["cvr_click_to_form", "cvr_form_to_submit", "overall_cvr"],
+                var_name="指標",
+                value_name="転換率(%)"
+            )
+            ch_melted["指標"] = ch_melted["指標"].map({
+                "cvr_click_to_form": "LP→フォーム遷移率 (%)",
+                "cvr_form_to_submit": "フォーム→申込完了率 (%)",
+                "overall_cvr": "総合CVR (%)"
+            })
+            fig_ch_cvr = px.bar(
+                ch_melted,
+                x="sessionDefaultChannelGroup",
+                y="転換率(%)",
+                color="指標",
+                barmode="group",
+                title="流入チャネル別 ステップ転換率比較 (%)",
+                labels={"sessionDefaultChannelGroup": "流入チャネル"}
+            )
+            fig_ch_cvr.update_layout(height=420, margin=dict(l=20, r=20, t=40, b=20))
+            st.plotly_chart(fig_ch_cvr, use_container_width=True)
+
+        # 下段: 転換率の時系列推移（日次・週次切り替え）
+        st.subheader("📈 チャネル別 キーイベント転換率の推移")
+        f_col1, f_col2 = st.columns(2)
+        with f_col1:
+            funnel_metric_ts = st.selectbox(
+                "推移を見る転換率指標",
+                options=[
+                    ("cvr_form", "LP→フォーム遷移率 (%)"),
+                    ("cvr_form_to_submit", "フォーム→本申込完了率 (%)"),
+                    ("cvr_submit", "総合CVR：LP→申込完了 (%)")
+                ],
+                format_func=lambda x: x[1],
+                key="funnel_metric_ts"
+            )[0]
+        with f_col2:
+            agg_unit = st.radio("集計単位", ["日次", "週次"], horizontal=True, key="funnel_agg_unit")
+
+        ts_funnel_df = ga4_ts[ga4_ts["sessionDefaultChannelGroup"].isin(funnel_selected_channels)].copy()
+        if agg_unit == "週次" and not ts_funnel_df.empty:
+            ts_funnel_df["week"] = ts_funnel_df["date"].dt.to_period("W").apply(lambda r: r.start_time)
+            ts_funnel_df = ts_funnel_df.groupby(["week", "sessionDefaultChannelGroup"], as_index=False).agg({
+                "sessions": "sum",
+                "keyEvents_form_start": "sum",
+                "keyEvents_application_submit": "sum"
+            }).rename(columns={"week": "date"})
+            ts_funnel_df["cvr_form"] = (
+                (ts_funnel_df["keyEvents_form_start"] / ts_funnel_df["sessions"].replace(0, pd.NA)) * 100
+            ).fillna(0.0).astype(float).round(2)
+            ts_funnel_df["cvr_form_to_submit"] = (
+                (ts_funnel_df["keyEvents_application_submit"] / ts_funnel_df["keyEvents_form_start"].replace(0, pd.NA)) * 100
+            ).fillna(0.0).astype(float).round(2)
+            ts_funnel_df["cvr_submit"] = (
+                (ts_funnel_df["keyEvents_application_submit"] / ts_funnel_df["sessions"].replace(0, pd.NA)) * 100
+            ).fillna(0.0).astype(float).round(2)
+
+        if not ts_funnel_df.empty:
+            funnel_metric_label = data_loader.get_label(funnel_metric_ts)
+            fig_funnel_ts = px.line(
+                ts_funnel_df,
+                x="date",
+                y=funnel_metric_ts,
+                color="sessionDefaultChannelGroup",
+                title=f"{funnel_metric_label} の{agg_unit}推移",
+                labels={"date": "日付", funnel_metric_ts: funnel_metric_label, "sessionDefaultChannelGroup": "流入チャネル"}
+            )
+            fig_funnel_ts.update_layout(height=380, margin=dict(l=20, r=20, t=40, b=20), hovermode="x unified")
+            st.plotly_chart(fig_funnel_ts, use_container_width=True)
+
+        # チャネル別ファネル集計表 & CSV保存
+        st.subheader("📋 チャネル別 ファネル集計サマリー")
+        table_funnel = ch_funnel.rename(columns={
+            "sessionDefaultChannelGroup": "流入チャネル",
+            "sessions": "1. LP到達 (セッション数)",
+            "keyEvents_form_start": "2. 申込フォーム遷移数",
+            "keyEvents_application_submit": "3. 本申込数 (GA4計測)",
+            "cvr_click_to_form": "LP→フォーム遷移率 (%)",
+            "cvr_form_to_submit": "フォーム→申込完了率 (%)",
+            "overall_cvr": "総合CVR (%)"
+        })
+        st.dataframe(table_funnel, use_container_width=True, hide_index=True)
+
+        csv_funnel = table_funnel.to_csv(index=False).encode("utf-8-sig")
+        st.download_button(
+            label="💾 このファネル分析テーブルをCSV保存 (Excel対応)",
+            data=csv_funnel,
+            file_name=f"funnel_analysis_{selected_course}_{datetime.now().strftime('%Y%m%d')}.csv",
+            mime="text/csv",
+            key="dl_funnel"
+        )
+    else:
+        st.info("選択された条件に一致するファネルデータがありません。")
+
+# ==============================================================================
+# タブ 4: 広告パフォーマンス (要件 M-2 / CPA分析)
+# ==============================================================================
+with tab4:
     st.header("📢 広告媒体別の実績と費用の推移")
     st.write("Google広告、Meta広告、X広告の費用、クリック数、媒体コンバージョン、CPAの推移を確認できます。")
 
