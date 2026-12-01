@@ -55,13 +55,14 @@ df_courses, df_ga4, df_ads, df_apps = get_cached_data()
 # ==============================================================================
 TAB_OPTIONS = [
     "🎯 1. 目標進捗・ギャップ可視化 (M-3)",
-    "📊 2. 流入・時系列分析 (M-2 / 自由可視化)",
-    "🔻 3. ファネル・転換率分析 (R-1)",
-    "📢 4. 広告パフォーマンス (M-2 / CPA分析)",
-    "🔄 5. データ管理・更新 (M-4 / R-2)",
+    "📅 2. 前回募集回比較 (R-3)",
+    "📊 3. 流入・時系列分析 (M-2 / 自由可視化)",
+    "🔻 4. ファネル・転換率分析 (R-1)",
+    "📢 5. 広告パフォーマンス (M-2 / CPA分析)",
+    "🔄 6. データ管理・更新 (M-4 / R-2)",
 ]
 
-if "active_tab" not in st.session_state:
+if "active_tab" not in st.session_state or st.session_state["active_tab"] not in TAB_OPTIONS:
     st.session_state["active_tab"] = TAB_OPTIONS[0]
 
 st.title("📈 講座LP マーケティング数値管理ダッシュボード")
@@ -79,9 +80,9 @@ if selected_tab is not None:
 active_tab = st.session_state["active_tab"]
 
 # タブ別のサイドバー有効/無効ルール
-enable_course = active_tab != TAB_OPTIONS[4]
-enable_term = active_tab in (TAB_OPTIONS[0], TAB_OPTIONS[3])
-enable_date = active_tab in (TAB_OPTIONS[1], TAB_OPTIONS[2], TAB_OPTIONS[3])
+enable_course = active_tab != TAB_OPTIONS[5]
+enable_term = active_tab in (TAB_OPTIONS[0], TAB_OPTIONS[1], TAB_OPTIONS[4])
+enable_date = active_tab in (TAB_OPTIONS[2], TAB_OPTIONS[3], TAB_OPTIONS[4])
 
 # ==============================================================================
 # サイドバー: 共通フィルター & データ定義ヘルプ (タブに応じて自動制御)
@@ -261,9 +262,184 @@ if active_tab == TAB_OPTIONS[0]:
     )
 
 # ==============================================================================
-# タブ 2: 流入・時系列分析 (要件 M-2 / 自由可視化 1-①)
+# タブ 2: 前回募集回比較 (推奨要件 R-3)
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[1]:
+    st.header("📅 前回の募集回との比較分析 (R-3)")
+    st.write("募集開始日からの「経過日数（Day 1, Day 2...）」を揃えて、同じ講座の前回の募集回や他講座の実績と申込数・目標達成率・CPAを比較できます。")
+
+    all_term_ids = df_courses["term_id"].tolist()
+    # デフォルト比較対象の決定
+    if selected_course != "すべての講座":
+        course_terms = df_courses[df_courses["course_name"] == selected_course].sort_values("recruitment_start")["term_id"].tolist()
+        if selected_term != "すべての募集回" and selected_term in course_terms:
+            default_comp_terms = course_terms
+        elif len(course_terms) >= 2:
+            default_comp_terms = course_terms
+        else:
+            # 同じ講座に過去回がない場合は、現在の回＋参考用に他講座の最新完了回を添えるか、単体表示
+            default_comp_terms = course_terms
+            st.info(f"ℹ️ 「{selected_course}」は現在のところ募集回が1つのみ（{course_terms[0]}）です。下の選択欄から他講座の募集回を追加するとベンチマーク比較ができます。")
+    else:
+        # 全体時は比較しやすい講座Aの2回分を初期選択
+        default_comp_terms = ["A-2026A", "A-2026S"] if all(t in all_term_ids for t in ["A-2026A", "A-2026S"]) else all_term_ids[:2]
+
+    term_label_map = {
+        row["term_id"]: f"{row['course_name']} ({row['term_id']}｜{row['term_name']})"
+        for _, row in df_courses.iterrows()
+    }
+
+    c_r3_1, c_r3_2 = st.columns([2, 1])
+    with c_r3_1:
+        selected_comp_terms = st.multiselect(
+            "🔍 比較する募集回を選択（2つ以上選ぶと並べて比較できます）",
+            options=all_term_ids,
+            default=default_comp_terms,
+            format_func=lambda t: term_label_map.get(t, t),
+            key="comp_terms_select"
+        )
+    with c_r3_2:
+        comp_metric = st.selectbox(
+            "📈 比較する指標 (Y軸)",
+            options=[
+                ("achievement_rate", "目標達成率 (%)"),
+                ("cumulative_applications", "累計申込数 (件)"),
+                ("cumulative_cpa", "累計CPA・獲得単価 (円)"),
+                ("applications", "日次申込数 (件)")
+            ],
+            format_func=lambda x: x[1],
+            key="comp_metric_select"
+        )[0]
+
+    comp_df, common_max_day = data_loader.get_term_comparison_data(
+        df_courses, df_apps, df_ads, selected_comp_terms, current_date="2026-10-31"
+    )
+
+    if not comp_df.empty and common_max_day > 0:
+        # 同日時点の比較スライダー
+        compare_day = st.slider(
+            "📆 経過日数を揃えて比較する時点を選択 (Day N)",
+            min_value=1,
+            max_value=int(common_max_day),
+            value=int(common_max_day),
+            help="募集中の回と過去の回を公平に比較するため、共通してデータが存在する経過日数までスライダーで指定できます。",
+            key="comp_day_slider"
+        )
+
+        # 指定経過日数時点での比較サマリー
+        snap_df = comp_df[comp_df["elapsed_day"] == compare_day].copy()
+        snap_df = snap_df.merge(
+            df_courses[["term_id", "recruitment_start"]], on="term_id", how="left"
+        ).sort_values("recruitment_start", ascending=False)
+
+        # 2つ以上比較している場合、最新回 vs 1つ前の回 で差分メッセージを表示
+        if len(snap_df) >= 2:
+            latest_row = snap_df.iloc[0]
+            prev_row = snap_df.iloc[1]
+            app_diff = int(latest_row["cumulative_applications"] - prev_row["cumulative_applications"])
+            rate_diff = round(float(latest_row["achievement_rate"] - prev_row["achievement_rate"]), 2)
+            cpa_diff = int(latest_row["cumulative_cpa"] - prev_row["cumulative_cpa"])
+
+            st.subheader(f"📌 Day {compare_day} 時点の比較判定（{latest_row['term_label']} vs {prev_row['term_label']}）")
+            mc1, mc2, mc3 = st.columns(3)
+            with mc1:
+                st.metric(
+                    f"累計申込数 ({latest_row['term_id']})",
+                    f"{int(latest_row['cumulative_applications']):,} 件",
+                    f"{app_diff:+,} 件 (前回同日比)"
+                )
+            with mc2:
+                st.metric(
+                    f"目標達成率 ({latest_row['term_id']})",
+                    f"{latest_row['achievement_rate']}%",
+                    f"{rate_diff:+.2f} pt (前回同日比)"
+                )
+            with mc3:
+                st.metric(
+                    f"累計CPA ({latest_row['term_id']})",
+                    f"{int(latest_row['cumulative_cpa']):,} 円",
+                    f"{cpa_diff:+,} 円 (前回同日比)",
+                    delta_color="inverse"
+                )
+
+            if rate_diff >= 3.0:
+                st.success(f"🟢 **判定: 好調** — Day {compare_day} 時点で、比較対象（{prev_row['term_id']}）より目標達成率が **+{rate_diff:.2f} pt** 上回っています。")
+            elif rate_diff <= -3.0:
+                st.error(f"🔴 **判定: 遅れ傾向** — Day {compare_day} 時点で、比較対象（{prev_row['term_id']}）より目標達成率が **{rate_diff:.2f} pt** 下回っています。追加施策の検討を推奨します。")
+            else:
+                st.info(f"🟡 **判定: 前回並み** — Day {compare_day} 時点で、比較対象（{prev_row['term_id']}）とほぼ同水準（{rate_diff:+.2f} pt）で推移しています。")
+
+        # 経過日数での重ね合わせ折れ線グラフ
+        comp_metric_labels = {
+            "achievement_rate": "目標達成率 (%)",
+            "cumulative_applications": "累計申込数 (件)",
+            "cumulative_cpa": "累計CPA (円)",
+            "applications": "日次申込数 (件)"
+        }
+        y_label = comp_metric_labels[comp_metric]
+        fig_comp = px.line(
+            comp_df,
+            x="elapsed_day",
+            y=comp_metric,
+            color="term_label",
+            title=f"募集開始からの経過日数別 {y_label} 比較",
+            labels={"elapsed_day": "募集開始からの経過日数 (Day)", comp_metric: y_label, "term_label": "募集回"}
+        )
+        fig_comp.add_vline(
+            x=compare_day,
+            line_dash="dash",
+            line_color="gray",
+            annotation_text=f"比較時点: Day {compare_day}",
+            annotation_position="top right"
+        )
+        fig_comp.update_layout(height=420, margin=dict(l=20, r=20, t=40, b=20), hovermode="x unified")
+        st.plotly_chart(fig_comp, use_container_width=True)
+        st.caption("💡 右上のカメラアイコンをクリックすると、この比較グラフをPNG画像として保存できます。")
+
+        # 同日時点の比較サマリーテーブル & CSV保存
+        st.subheader(f"📋 Day {compare_day} 時点の比較サマリー表")
+        snap_table = snap_df[[
+            "term_label", "elapsed_day", "target_applications",
+            "cumulative_applications", "achievement_rate", "cumulative_cost_jpy", "cumulative_cpa"
+        ]].rename(columns={
+            "term_label": "講座・募集回",
+            "elapsed_day": "経過日数(Day)",
+            "target_applications": "目標申込数(件)",
+            "cumulative_applications": "累計申込数(件)",
+            "achievement_rate": "目標達成率(%)",
+            "cumulative_cost_jpy": "累計広告費(円)",
+            "cumulative_cpa": "累計CPA(円)"
+        })
+        st.dataframe(snap_table, use_container_width=True, hide_index=True)
+
+        csv_comp = comp_df[[
+            "term_label", "elapsed_day", "date", "applications",
+            "cumulative_applications", "achievement_rate", "cost_jpy", "cumulative_cost_jpy", "cumulative_cpa"
+        ]].rename(columns={
+            "term_label": "講座・募集回",
+            "elapsed_day": "経過日数",
+            "date": "日付",
+            "applications": "日次申込数",
+            "cumulative_applications": "累計申込数",
+            "achievement_rate": "目標達成率(%)",
+            "cost_jpy": "日次広告費(円)",
+            "cumulative_cost_jpy": "累計広告費(円)",
+            "cumulative_cpa": "累計CPA(円)"
+        }).to_csv(index=False).encode("utf-8-sig")
+        st.download_button(
+            label="💾 経過日数別の全比較データをCSV保存 (Excel対応)",
+            data=csv_comp,
+            file_name=f"term_comparison_{datetime.now().strftime('%Y%m%d')}.csv",
+            mime="text/csv",
+            key="dl_comp"
+        )
+    else:
+        st.info("比較対象の募集回を1つ以上選択してください。")
+
+# ==============================================================================
+# タブ 3: 流入・時系列分析 (要件 M-2 / 自由可視化 1-①)
+# ==============================================================================
+elif active_tab == TAB_OPTIONS[2]:
     st.header("📊 流入チャネル別のアクセス・キーイベント推移")
     st.write("GA4データを元に、流入経路ごとのアクセス数、申込フォーム遷移数、CVRの推移を自由度高く可視化します。")
 
@@ -358,9 +534,9 @@ elif active_tab == TAB_OPTIONS[1]:
         st.info("条件に一致するデータがありません。期間やチャネルの選択を変更してください。")
 
 # ==============================================================================
-# タブ 3: ファネル・転換率分析 (推奨要件 R-1)
+# タブ 4: ファネル・転換率分析 (推奨要件 R-1)
 # ==============================================================================
-elif active_tab == TAB_OPTIONS[2]:
+elif active_tab == TAB_OPTIONS[3]:
     st.header("🔻 キーイベント別 ファネル・転換率分析 (R-1)")
     st.write("「LP到達 ➔ 申込フォーム遷移（申込ボタンクリック） ➔ 本申込完了」のステップごとの転換率と推移をチャネル別に分析します。")
 
@@ -528,9 +704,9 @@ elif active_tab == TAB_OPTIONS[2]:
         st.info("選択された条件に一致するファネルデータがありません。")
 
 # ==============================================================================
-# タブ 4: 広告パフォーマンス (要件 M-2 / CPA分析)
+# タブ 5: 広告パフォーマンス (要件 M-2 / CPA分析)
 # ==============================================================================
-elif active_tab == TAB_OPTIONS[3]:
+elif active_tab == TAB_OPTIONS[4]:
     st.header("📢 広告媒体別の実績と費用の推移")
     st.write("Google広告、Meta広告、X広告の費用、クリック数、媒体コンバージョン、CPAの推移を確認できます。")
 
@@ -597,9 +773,9 @@ elif active_tab == TAB_OPTIONS[3]:
         st.info("選択された条件の広告データはありません。")
 
 # ==============================================================================
-# タブ 5: データ管理・更新 (要件 M-4 / 推奨要件 R-2)
+# タブ 6: データ管理・更新 (要件 M-4 / 推奨要件 R-2)
 # ==============================================================================
-elif active_tab == TAB_OPTIONS[4]:
+elif active_tab == TAB_OPTIONS[5]:
     st.header("🔄 データ管理・日次・週次更新 (M-4 / R-2)")
     st.write("CSVファイルのアップロードによる日次・週次データの取り込み（検証・バックアップ付き）および、講座目標マスタのノーコード編集を行えます。")
 

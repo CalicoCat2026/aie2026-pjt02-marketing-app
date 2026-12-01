@@ -330,3 +330,72 @@ def get_ad_timeseries(
 
     return grouped
 
+def get_term_comparison_data(
+    df_courses: pd.DataFrame,
+    df_apps: pd.DataFrame,
+    df_ads: pd.DataFrame,
+    term_ids: list,
+    current_date: str = "2026-10-31"
+) -> Tuple[pd.DataFrame, int]:
+    """
+    複数の募集回について、募集開始日からの経過日数（Day 1, Day 2...）を揃えて
+    申込数・目標達成率・累計CPAの推移を比較用データとして集計する (推奨要件 R-3 対応)
+    """
+    if not term_ids:
+        return pd.DataFrame(), 0
+
+    c_date = pd.to_datetime(current_date)
+    all_frames = []
+    max_days_per_term = []
+
+    for tid in term_ids:
+        course_rows = df_courses[df_courses["term_id"] == tid]
+        if course_rows.empty:
+            continue
+        c = course_rows.iloc[0]
+        r_start = c["recruitment_start"]
+        r_end = min(c["recruitment_end"], c_date)
+        if r_end < r_start:
+            continue
+
+        # 募集開始から終了（または基準日）までの連続した日付フレームを作成
+        date_grid = pd.DataFrame({"date": pd.date_range(start=r_start, end=r_end, freq="D")})
+        date_grid["elapsed_day"] = (date_grid["date"] - r_start).dt.days + 1
+
+        # 申込実績を日次マージ
+        app_sub = df_apps[df_apps["term_id"] == tid][["date", "applications"]].groupby("date", as_index=False).sum()
+        merged = date_grid.merge(app_sub, on="date", how="left")
+        merged["applications"] = merged["applications"].fillna(0).astype(int)
+
+        # 広告費を日次マージ
+        ads_sub = df_ads[df_ads["term_id"] == tid][["date", "cost_jpy"]].groupby("date", as_index=False).sum()
+        merged = merged.merge(ads_sub, on="date", how="left")
+        merged["cost_jpy"] = merged["cost_jpy"].fillna(0).astype(int)
+
+        # 累計値・目標達成率・累計CPAを計算
+        merged["cumulative_applications"] = merged["applications"].cumsum()
+        merged["cumulative_cost_jpy"] = merged["cost_jpy"].cumsum()
+        target_app = int(c["target_applications"])
+        merged["achievement_rate"] = (
+            (merged["cumulative_applications"] / target_app * 100) if target_app > 0 else 0.0
+        ).round(2)
+        merged["cumulative_cpa"] = (
+            (merged["cumulative_cost_jpy"] / merged["cumulative_applications"].replace(0, pd.NA))
+        ).fillna(0.0).astype(float).round(0)
+
+        merged["term_id"] = tid
+        merged["course_name"] = c["course_name"]
+        merged["term_label"] = f"{c['course_name']} ({tid})"
+        merged["target_applications"] = target_app
+
+        max_days_per_term.append(int(merged["elapsed_day"].max()))
+        all_frames.append(merged)
+
+    if not all_frames:
+        return pd.DataFrame(), 0
+
+    combined = pd.concat(all_frames, ignore_index=True)
+    common_max_day = min(max_days_per_term) if max_days_per_term else 0
+    return combined, common_max_day
+
+
