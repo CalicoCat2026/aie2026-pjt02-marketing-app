@@ -308,7 +308,14 @@ def generate_ai_insight(
 """
 
     from google import genai
-    client = genai.Client(api_key=resolved_key)
+    from google.genai import types
+    client = genai.Client(
+        api_key=resolved_key,
+        http_options=types.HttpOptions(
+            timeout=25000,
+            retry_options=types.HttpRetryOptions(attempts=2)
+        )
+    )
     response = client.models.generate_content(
         model=model,
         contents=prompt,
@@ -326,6 +333,11 @@ def format_gemini_error(exc: Exception) -> str:
     msg = str(exc)
     msg_upper = msg.upper()
 
+    if "TIMEOUT" in msg_upper or "TIMED OUT" in msg_upper:
+        return (
+            "⏱️ AIサーバーからの応答がタイムアウトしました（混雑中の可能性があります）。"
+            "少し時間を置いて再試行するか、別のモデルをお試しください。（※下には確定数値ベースの自動要約を表示しています）"
+        )
     if "503" in msg or "UNAVAILABLE" in msg_upper or "HIGH DEMAND" in msg_upper:
         return (
             "⏳ 現在、選択したAIモデルはアクセス集中により混み合っています（503）。"
