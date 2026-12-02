@@ -790,7 +790,13 @@ elif active_tab == TAB_OPTIONS[5]:
             temp_api_key = ""
         else:
             st.info("ℹ️ `.env` に `GEMINI_API_KEY` が未設定のため、現在は確定数値ベースの自動要約モードで動作します。Gemini API を試す場合は右欄に一時入力してください（保存されません）。")
-            temp_api_key = st.text_input("Gemini API キー（任意・一時入力用）", type="password", key="temp_gemini_key")
+            temp_api_key = st.text_input(
+                "Gemini API キー（任意・一時入力用）",
+                type="default",
+                autocomplete="off",
+                placeholder="AIza...",
+                key="temp_gemini_key"
+            )
     with col_api2:
         model_options = [
             ("gemini-3.8-flash", "gemini-3.8-flash（推奨・公式最新）"),
