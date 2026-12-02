@@ -792,7 +792,7 @@ elif active_tab == TAB_OPTIONS[5]:
             st.info("ℹ️ `.env` に `GEMINI_API_KEY` が未設定のため、現在は確定数値ベースの自動要約モードで動作します。Gemini API を試す場合は右欄に一時入力してください（保存されません）。")
             temp_api_key = st.text_input("Gemini API キー（任意・一時入力用）", type="password", key="temp_gemini_key")
     with col_api2:
-        model_choice = st.selectbox("使用モデル", ["gemini-2.5-flash", "gemini-2.5-pro"], key="gemini_model_select")
+        model_choice = st.selectbox("使用モデル", ["gemini-3.8-flash", "gemini-3.8-pro"], key="gemini_model_select")
 
     # 事前集計ペイロードの作成（ハルシネーション防止）
     summary_for_ai = data_loader.calculate_course_summary(df_courses, df_apps, df_ads, current_date="2026-10-31")

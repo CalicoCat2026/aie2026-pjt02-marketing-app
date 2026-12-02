@@ -289,7 +289,7 @@ def generate_ai_insight(
     if not resolved_key:
         return generate_rule_based_insight(payload), "rule_based"
 
-    model = model_name or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model = model_name or os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 
     prompt = f"""あなたは東京大学松尾・岩澤研究室の教育講座マーケティングを支援するデータアナリストです。
 以下の集計済みJSONデータのみを根拠として、運用担当者向けの日本語インサイト要約レポートを作成してください。
