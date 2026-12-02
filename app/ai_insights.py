@@ -317,3 +317,38 @@ def generate_ai_insight(
     if not text:
         return generate_rule_based_insight(payload), "rule_based"
     return text, "gemini"
+
+
+def format_gemini_error(exc: Exception) -> str:
+    """
+    APIエラーを非エンジニアの運用担当者にも分かりやすい日本語メッセージに変換する。
+    """
+    msg = str(exc)
+    msg_upper = msg.upper()
+
+    if "503" in msg or "UNAVAILABLE" in msg_upper or "HIGH DEMAND" in msg_upper:
+        return (
+            "⏳ 現在、選択したAIモデルはアクセス集中により混み合っています（503）。"
+            "少し時間を置いて再試行するか、お急ぎの場合は上の「使用モデル」から軽量モデル（例: `gemini-3.8-flash-lite`）に切り替えてお試しください。"
+            "（※下には確定数値ベースの自動要約を表示しています）"
+        )
+    if "429" in msg or "RESOURCE_EXHAUSTED" in msg_upper or "QUOTA" in msg_upper:
+        return (
+            "⚠️ AIの無料枠・利用回数上限に達しました（429）。"
+            "少し時間を置いてから再試行するか、軽量モデルへ切り替えてお試しください。"
+        )
+    if "401" in msg or "403" in msg or "API_KEY_INVALID" in msg_upper or "PERMISSION_DENIED" in msg_upper:
+        return (
+            "🔑 APIキーが無効、または利用権限がありません。"
+            "APIキーの入力内容に誤りや余分なスペースがないかご確認ください。"
+        )
+    if "404" in msg or "NOT_FOUND" in msg_upper:
+        return (
+            "❓ 選択されたAIモデルが現在利用できません（404）。"
+            "上の「使用モデル」プルダウンから別のモデルをお選びください。"
+        )
+    return (
+        "⚠️ AIとの通信中に一時的なエラーが発生しました。"
+        "少し時間を置いて再試行するか、別のモデルをお試しください。（※下には確定数値ベースの自動要約を表示しています）"
+    )
+
