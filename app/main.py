@@ -7,6 +7,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import importlib
 from datetime import datetime
 
 try:
@@ -15,6 +16,10 @@ except ImportError:
     import data_loader
     import data_updater
     import ai_insights
+
+importlib.reload(data_loader)
+importlib.reload(data_updater)
+importlib.reload(ai_insights)
 
 # ページ設定
 st.set_page_config(
