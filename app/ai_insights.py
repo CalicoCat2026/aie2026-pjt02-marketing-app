@@ -23,6 +23,58 @@ def get_gemini_api_key(override_key: Optional[str] = None) -> str:
     return key
 
 
+def save_gemini_api_key_to_env(api_key: str) -> str:
+    """
+    入力された Gemini API キーをプロジェクトルートの .env ファイルに保存し、
+    現在のプロセスの環境変数にも即座に反映する。
+    """
+    clean_key = api_key.strip()
+    env_path = os.path.join(BASE_DIR, ".env")
+
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    else:
+        lines = [
+            "# Gemini API キー（O-2 AIインサイト自動要約機能で使用）\n",
+            "GEMINI_MODEL=gemini-3.8-flash\n",
+        ]
+
+    updated = False
+    new_lines = []
+    for line in lines:
+        if line.strip().startswith("GEMINI_API_KEY="):
+            new_lines.append(f"GEMINI_API_KEY={clean_key}\n")
+            updated = True
+        else:
+            new_lines.append(line)
+
+    if not updated:
+        if new_lines and not new_lines[-1].endswith("\n"):
+            new_lines[-1] += "\n"
+        new_lines.append(f"GEMINI_API_KEY={clean_key}\n")
+
+    with open(env_path, "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+
+    os.environ["GEMINI_API_KEY"] = clean_key
+    return env_path
+
+
+def clear_gemini_api_key_from_env() -> None:
+    """
+    .env ファイルおよび環境変数から GEMINI_API_KEY を削除する。
+    """
+    env_path = os.path.join(BASE_DIR, ".env")
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        new_lines = [line for line in lines if not line.strip().startswith("GEMINI_API_KEY=")]
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.writelines(new_lines)
+    os.environ.pop("GEMINI_API_KEY", None)
+
+
 def build_insight_payload(
     df_courses: pd.DataFrame,
     df_ga4: pd.DataFrame,

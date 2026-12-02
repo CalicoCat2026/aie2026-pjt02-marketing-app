@@ -781,22 +781,46 @@ elif active_tab == TAB_OPTIONS[5]:
     st.header("🤖 AI（Gemini）によるインサイト自動要約 (O-2)")
     st.write("前週比（直近7日 vs 前週7日）および目標対比の傾向を分析し、「注力すべきチャネル」「特筆すべき数値の変化」を自然言語で要約します。")
 
+    # APIキー保存確認ポップアップ (要望3)
+    @st.dialog("🔐 Gemini API キーの保存確認")
+    def confirm_save_api_key_dialog(entered_key: str):
+        st.write("入力された API キーを `.env` ファイルに `GEMINI_API_KEY` として保存しますか？")
+        st.caption("※ `.env` ファイルは `.gitignore` で除外されているため、GitHub へ公開されることはありません。")
+        d_col1, d_col2 = st.columns(2)
+        with d_col1:
+            if st.button("✅ .env に設定する", type="primary", use_container_width=True, key="dialog_save_env"):
+                ai_insights.save_gemini_api_key_to_env(entered_key)
+                st.session_state["handled_temp_key"] = entered_key
+                st.rerun()
+        with d_col2:
+            if st.button("保存しない（今回のみ使用）", use_container_width=True, key="dialog_skip_env"):
+                st.session_state["handled_temp_key"] = entered_key
+                st.rerun()
+
     # APIキー確認 (M-6: 環境変数管理)
     env_key_exists = bool(ai_insights.get_gemini_api_key())
     col_api1, col_api2 = st.columns([2, 1])
     with col_api1:
         if env_key_exists:
-            st.success("✅ 環境変数（`.env`）から Gemini API キーを安全に読み込み済みです。")
+            st.success("✅ 環境変数（`.env`）に `GEMINI_API_KEY` が設定済みです（`.gitignore` により GitHub へは公開されません）。")
             temp_api_key = ""
+            if st.button("🗑️ .env から API キーを削除する（未設定状態に戻す）", key="clear_env_key_btn"):
+                ai_insights.clear_gemini_api_key_from_env()
+                st.session_state.pop("handled_temp_key", None)
+                st.rerun()
         else:
-            st.info("ℹ️ `.env` に `GEMINI_API_KEY` が未設定のため、現在は確定数値ベースの自動要約モードで動作します。Gemini API を試す場合は右欄に一時入力してください（保存されません）。")
+            st.info("ℹ️ `.env` に `GEMINI_API_KEY` が未設定のため、現在は確定数値ベースの自動要約モードで動作します。Gemini API を試す場合は下欄に一時入力してください（保存されません）。")
             temp_api_key = st.text_input(
                 "Gemini API キー（任意・一時入力用）",
-                type="default",
-                autocomplete="off",
+                type="password",
+                autocomplete="one-time-code",
                 placeholder="AIza...",
+                help="入力して Enter を押すと、.env に保存するかどうかの確認ダイアログが開きます。",
                 key="temp_gemini_key"
             )
+            cleaned_temp = temp_api_key.strip()
+            if cleaned_temp and st.session_state.get("handled_temp_key") != cleaned_temp:
+                confirm_save_api_key_dialog(cleaned_temp)
     with col_api2:
         model_options = [
             ("gemini-3.8-flash", "gemini-3.8-flash（推奨・公式最新）"),
