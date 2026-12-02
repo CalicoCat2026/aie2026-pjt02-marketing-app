@@ -793,10 +793,7 @@ elif active_tab == TAB_OPTIONS[5]:
             temp_api_key = st.text_input("Gemini API キー（任意・一時入力用）", type="password", key="temp_gemini_key")
     with col_api2:
         model_options = [
-            ("gemini-3.8-flash", "gemini-3.8-flash（標準・バランス）"),
-            ("gemini-3.8-flash-lite", "gemini-3.8-flash-lite（軽量・高速・混雑時に推奨）"),
-            ("gemini-3.8-pro", "gemini-3.8-pro（高精度・詳細分析向け）"),
-            ("gemini-2.5-flash-lite", "gemini-2.5-flash-lite（軽量・予備）"),
+            ("gemini-3.8-flash", "gemini-3.8-flash（推奨・公式最新）"),
             ("custom", "その他（モデル名を手入力）"),
         ]
         selected_model_opt = st.selectbox(
@@ -806,7 +803,7 @@ elif active_tab == TAB_OPTIONS[5]:
             key="gemini_model_select"
         )[0]
         if selected_model_opt == "custom":
-            model_choice = st.text_input("モデル名を入力", value="gemini-3.8-flash-lite", key="custom_gemini_model").strip()
+            model_choice = st.text_input("モデル名を入力", value="gemini-3.8-flash", key="custom_gemini_model").strip()
         else:
             model_choice = selected_model_opt
 

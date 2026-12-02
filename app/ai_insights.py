@@ -340,9 +340,8 @@ def format_gemini_error(exc: Exception) -> str:
         )
     if "503" in msg or "UNAVAILABLE" in msg_upper or "HIGH DEMAND" in msg_upper:
         return (
-            "⏳ 現在、選択したAIモデルはアクセス集中により混み合っています（503）。"
-            "少し時間を置いて再試行するか、お急ぎの場合は上の「使用モデル」から軽量モデル（例: `gemini-3.8-flash-lite`）に切り替えてお試しください。"
-            "（※下には確定数値ベースの自動要約を表示しています）"
+            "⏳ 現在、AIサーバーへのアクセス集中により混み合っています（503）。"
+            "少し時間を置いてから再度お試しください。（※下には確定数値ベースの自動要約を表示しています）"
         )
     if "429" in msg or "RESOURCE_EXHAUSTED" in msg_upper or "QUOTA" in msg_upper:
         return (
