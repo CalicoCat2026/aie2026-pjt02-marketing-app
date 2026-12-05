@@ -877,15 +877,16 @@ elif active_tab == TAB_OPTIONS[5]:
                 df_courses, df_ga4, df_ads, df_apps, summary_for_ai,
                 include_tabs=selected_prompt_tabs, current_date="2026-10-31"
             )
-            st.info("💡 下の枠の **右上にあるコピーアイコン（📋）** をクリックすると、プロンプト全体をワンクリックでコピーできます。")
-            st.code(prompt_str, language="markdown")
-            st.download_button(
-                label="💾 このプロンプトをテキストファイルとして保存",
-                data=prompt_str.encode("utf-8"),
-                file_name=f"marketing_prompt_{datetime.now().strftime('%Y%m%d')}.txt",
-                mime="text/plain",
-                key="dl_browser_prompt"
-            )
+            with st.expander("📋 生成された入力プロンプト（クリックで折りたたみ／展開）", expanded=True):
+                st.info("💡 下の枠の **右上にあるコピーアイコン（📋）** をクリックすると、プロンプト全体をワンクリックでコピーできます。")
+                st.code(prompt_str, language="markdown")
+                st.download_button(
+                    label="💾 このプロンプトをテキストファイルとして保存",
+                    data=prompt_str.encode("utf-8"),
+                    file_name=f"marketing_prompt_{datetime.now().strftime('%Y%m%d')}.txt",
+                    mime="text/plain",
+                    key="dl_browser_prompt"
+                )
         else:
             full_ref_data = payload
             st.warning("プロンプトに含めるタブを1つ以上選択してください。")
