@@ -11,15 +11,17 @@ import importlib
 from datetime import datetime
 
 try:
-    from app import data_loader, data_updater, ai_insights
+    from app import data_loader, data_updater, ai_insights, tab_guides
 except ImportError:
     import data_loader
     import data_updater
     import ai_insights
+    import tab_guides
 
 importlib.reload(data_loader)
 importlib.reload(data_updater)
 importlib.reload(ai_insights)
+importlib.reload(tab_guides)
 
 # ページ設定
 st.set_page_config(
@@ -147,6 +149,30 @@ with st.sidebar.expander("📖 データ定義・説明 (READMEプレビュー)"
     readme_text = data_loader.load_data_readme()
     st.markdown(readme_text)
 
+# 4. 使い方ガイド検索 (案A: 全タブ横断 / 現在のタブのみ)
+st.sidebar.markdown("---")
+st.sidebar.subheader("🔍 使い方ガイドを検索")
+guide_query = st.sidebar.text_input(
+    "キーワードで機能・手順を検索",
+    placeholder="例: CSV, CPA, 保存, ファネル",
+    key="guide_search_query"
+)
+guide_scope = st.sidebar.radio(
+    "検索範囲",
+    options=["すべてのタブ", "現在のタブのみ"],
+    horizontal=True,
+    key="guide_search_scope"
+)
+if guide_query.strip():
+    matched_guides = tab_guides.search_guides(guide_query, active_tab, scope=guide_scope)
+    if matched_guides:
+        st.sidebar.success(f"{len(matched_guides)} 件見つかりました")
+        for m in matched_guides:
+            with st.sidebar.expander(f"{m['tab']}｜{m['section']}", expanded=True):
+                st.caption(m["text"])
+    else:
+        st.sidebar.info("該当する使い方ガイドが見つかりませんでした。")
+
 if enable_date:
     st.caption(f"データ集計基準日: 2026年10月31日 ｜ 選択期間: {start_date} 〜 {end_date}")
 else:
@@ -158,6 +184,7 @@ st.markdown("---")
 # ==============================================================================
 if active_tab == TAB_OPTIONS[0]:
     st.header("🎯 講座ごとの目標達成進捗・ペース判定")
+    tab_guides.render_tab_guide(active_tab, guide_query)
     st.write("各講座の目標申込数に対する現在実績、進捗ペース、CPA、広告予算消化率を一覧で確認できます。")
 
     # サマリー集計
@@ -273,6 +300,7 @@ if active_tab == TAB_OPTIONS[0]:
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[1]:
     st.header("📅 前回の募集回との比較分析 (R-3)")
+    tab_guides.render_tab_guide(active_tab, guide_query)
     st.write("募集開始日からの「経過日数（Day 1, Day 2...）」を揃えて、同じ講座の前回の募集回や他講座の実績と申込数・目標達成率・CPAを比較できます。")
 
     all_term_ids = df_courses["term_id"].tolist()
@@ -448,6 +476,7 @@ elif active_tab == TAB_OPTIONS[1]:
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[2]:
     st.header("📊 流入チャネル別のアクセス・キーイベント推移")
+    tab_guides.render_tab_guide(active_tab, guide_query)
     st.write("GA4データを元に、流入経路ごとのアクセス数、申込フォーム遷移数、CVRの推移を自由度高く可視化します。")
 
     # 対応するLPパスの取得
@@ -545,6 +574,7 @@ elif active_tab == TAB_OPTIONS[2]:
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[3]:
     st.header("🔻 キーイベント別 ファネル・転換率分析 (R-1)")
+    tab_guides.render_tab_guide(active_tab, guide_query)
     st.write("「LP到達 ➔ 申込フォーム遷移（申込ボタンクリック） ➔ 本申込完了」のステップごとの転換率と推移をチャネル別に分析します。")
 
     if selected_course != "すべての講座":
@@ -715,6 +745,7 @@ elif active_tab == TAB_OPTIONS[3]:
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[4]:
     st.header("📢 広告媒体別の実績と費用の推移")
+    tab_guides.render_tab_guide(active_tab, guide_query)
     st.write("Google広告、Meta広告、X広告の費用、クリック数、媒体コンバージョン、CPAの推移を確認できます。")
 
     # 広告時系列データの集計（講座・募集回・期間すべてに対応）
@@ -784,6 +815,7 @@ elif active_tab == TAB_OPTIONS[4]:
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[5]:
     st.header("🤖 AI（Gemini）によるインサイト自動要約 (O-2)")
+    tab_guides.render_tab_guide(active_tab, guide_query)
     st.write("前週比（直近7日 vs 前週7日）および目標対比の傾向を分析し、「注力すべきチャネル」「特筆すべき数値の変化」を自然言語で要約します。")
 
     # APIキー保存確認ポップアップ (要望3)
@@ -919,6 +951,7 @@ elif active_tab == TAB_OPTIONS[5]:
 # ==============================================================================
 elif active_tab == TAB_OPTIONS[6]:
     st.header("🔄 データ管理・日次・週次更新 (M-4 / R-2)")
+    tab_guides.render_tab_guide(active_tab, guide_query)
     st.write("CSVファイルのアップロードによる日次・週次データの取り込み（検証・バックアップ付き）および、講座目標マスタのノーコード編集を行えます。")
 
     # 1. 現在のデータ状態・品質チェック
