@@ -816,129 +816,202 @@ elif active_tab == TAB_OPTIONS[4]:
 elif active_tab == TAB_OPTIONS[5]:
     st.header("🤖 AI（Gemini）によるインサイト自動要約 (O-2)")
     tab_guides.render_tab_guide(active_tab, guide_query)
-    st.write("前週比（直近7日 vs 前週7日）および目標対比の傾向を分析し、「注力すべきチャネル」「特筆すべき数値の変化」を自然言語で要約します。")
+    st.write("前週比（直近7日 vs 前週7日）や目標対比、タブ1〜5の集計データをもとに、インサイト要約を生成・検証します。")
 
-    # APIキー保存確認ポップアップ (要望3)
-    @st.dialog("🔐 Gemini API キーの保存確認")
-    def confirm_save_api_key_dialog(entered_key: str):
-        st.write("入力された API キーを `.env` ファイルに `GEMINI_API_KEY` として保存しますか？")
-        st.caption("※ `.env` ファイルは `.gitignore` で除外されているため、GitHub へ公開されることはありません。")
-        d_col1, d_col2 = st.columns(2)
-        with d_col1:
-            if st.button("✅ .env に設定する", type="primary", use_container_width=True, key="dialog_save_env"):
-                ai_insights.save_gemini_api_key_to_env(entered_key)
-                st.session_state["handled_temp_key"] = entered_key
-                st.rerun()
-        with d_col2:
-            if st.button("保存しない（今回のみ使用）", use_container_width=True, key="dialog_skip_env"):
-                st.session_state["handled_temp_key"] = entered_key
-                st.rerun()
-
-    # APIキー確認 (M-6: 環境変数管理)
-    env_key_exists = bool(ai_insights.get_gemini_api_key())
-    col_api1, col_api2 = st.columns([2, 1])
-    with col_api1:
-        if env_key_exists:
-            st.success("✅ 環境変数（`.env`）に `GEMINI_API_KEY` が設定済みです（`.gitignore` により GitHub へは公開されません）。")
-            temp_api_key = ""
-            if st.button("🗑️ .env から API キーを削除する（未設定状態に戻す）", key="clear_env_key_btn"):
-                ai_insights.clear_gemini_api_key_from_env()
-                st.session_state.pop("handled_temp_key", None)
-                st.rerun()
-        else:
-            st.info("ℹ️ `.env` に `GEMINI_API_KEY` が未設定のため、現在は確定数値ベースの自動要約モードで動作します。Gemini API を試す場合は下欄に一時入力してください（保存されません）。")
-            temp_api_key = st.text_input(
-                "Gemini API キー（任意・一時入力用）",
-                type="password",
-                autocomplete="one-time-code",
-                placeholder="AIza...",
-                help="入力して Enter を押すと、.env に保存するかどうかの確認ダイアログが開きます。",
-                key="temp_gemini_key"
-            )
-            cleaned_temp = temp_api_key.strip()
-            if cleaned_temp and st.session_state.get("handled_temp_key") != cleaned_temp:
-                confirm_save_api_key_dialog(cleaned_temp)
-    with col_api2:
-        model_options = [
-            ("gemini-3.8-flash", "gemini-3.8-flash（推奨・公式最新）"),
-            ("custom", "その他（モデル名を手入力）"),
-        ]
-        selected_model_opt = st.selectbox(
-            "使用モデル",
-            options=model_options,
-            format_func=lambda x: x[1],
-            key="gemini_model_select"
-        )[0]
-        if selected_model_opt == "custom":
-            model_choice = st.text_input("モデル名を入力", value="gemini-3.8-flash", key="custom_gemini_model").strip()
-        else:
-            model_choice = selected_model_opt
-
-    # 事前集計ペイロードの作成（ハルシネーション防止）
     summary_for_ai = data_loader.calculate_course_summary(df_courses, df_apps, df_ads, current_date="2026-10-31")
     payload = ai_insights.build_insight_payload(
         df_courses, df_ga4, df_ads, df_apps, summary_for_ai, current_date="2026-10-31"
     )
 
-    if st.button("✨ 最新データからインサイト要約を生成する", type="primary", key="run_ai_insight"):
-        with st.spinner("データを分析して要約を生成しています..."):
-            try:
-                insight_text, mode = ai_insights.generate_ai_insight(
-                    payload, api_key=temp_api_key, model_name=model_choice
+    def _render_verification_panel(target_text: str, ref_data: dict, panel_id: str) -> None:
+        """要約と数値の食い違い検証パネルを共通描画する"""
+        st.subheader("🔍 要約と数値の食い違い確認・検証（ハルシネーション対策）")
+        verify_res = ai_insights.verify_insight_numbers(target_text, ref_data)
+        vc1, vc2, vc3 = st.columns(3)
+        with vc1:
+            st.metric("要約内の数値抽出数", f"{verify_res['total_extracted']} 箇所")
+        with vc2:
+            st.metric("元データとの一致数", f"{verify_res['matched_count']} 箇所")
+        with vc3:
+            st.metric("数値整合率", f"{verify_res['match_rate_pct']}%")
+
+        with st.expander("📖 数値の食い違いを防ぐ3つの確認方法と照合詳細（クリックで展開）", expanded=False):
+            st.markdown("""
+            本アプリでは、O-2要件の「要約が数値と食い違わないかの確認方法」として以下の3重チェックを実装しています：
+            1. **Grounding（計算をLLMにさせない）**: Python（Pandas）で事前集計・検証済みの確定数値JSONのみをプロンプトに渡し、LLMによる足し算・割り算ミスを防いでいます。
+            2. **自動数値照合チェック（プログラム検証）**: 生成された要約文から単位付き数値（`%`, `件`, `円`, `pt` 等）を正規表現で自動抽出し、元データJSON内の数値と一致するかを自動照合しています。
+            3. **根拠テーブルとの目視クロスチェック**: 下表の「根拠データ（前週比・目標対比）」を画面上に並記し、運用担当者が即座に裏付けを確認できるようにしています。
+            """)
+            if verify_res["details"]:
+                st.dataframe(pd.DataFrame(verify_res["details"]), use_container_width=True, hide_index=True)
+
+    subtab_browser, subtab_api = st.tabs([
+        "🌐 ブラウザLLM連携（プロンプト作成＆貼付プレビュー）",
+        "🔑 APIキー自動生成（Gemini API / ルールベース）"
+    ])
+
+    # --------------------------------------------------------------------------
+    # サブタブ 1: ブラウザLLM連携（API不要・確実）
+    # --------------------------------------------------------------------------
+    with subtab_browser:
+        st.subheader("1️⃣ タブ1〜5の統合プロンプトを作成・コピー")
+        st.caption("APIサーバーの混雑やエラーに影響されず、普段ブラウザでお使いの Gemini / ChatGPT 等に貼り付けて高品質な要約を作成できます。")
+
+        tab_choices = {
+            1: "タブ1: 目標進捗・ギャップ",
+            2: "タブ2: 前回募集回比較",
+            3: "タブ3: 流入チャネル推移（前週比）",
+            4: "タブ4: ファネル・転換率",
+            5: "タブ5: 広告パフォーマンス"
+        }
+        selected_prompt_tabs = st.multiselect(
+            "プロンプトに含めるタブのデータを選択",
+            options=list(tab_choices.keys()),
+            default=list(tab_choices.keys()),
+            format_func=lambda k: tab_choices[k],
+            key="browser_prompt_tabs"
+        )
+
+        if selected_prompt_tabs:
+            prompt_str, full_ref_data = ai_insights.build_full_dashboard_prompt(
+                df_courses, df_ga4, df_ads, df_apps, summary_for_ai,
+                include_tabs=selected_prompt_tabs, current_date="2026-10-31"
+            )
+            st.info("💡 下の枠の **右上にあるコピーアイコン（📋）** をクリックすると、プロンプト全体をワンクリックでコピーできます。")
+            st.code(prompt_str, language="markdown")
+            st.download_button(
+                label="💾 このプロンプトをテキストファイルとして保存",
+                data=prompt_str.encode("utf-8"),
+                file_name=f"marketing_prompt_{datetime.now().strftime('%Y%m%d')}.txt",
+                mime="text/plain",
+                key="dl_browser_prompt"
+            )
+        else:
+            full_ref_data = payload
+            st.warning("プロンプトに含めるタブを1つ以上選択してください。")
+
+        st.markdown("---")
+        st.subheader("2️⃣ 外部LLMの要約結果（Markdown）を貼り付けてプレビュー・数値検証")
+        pasted_summary = st.text_area(
+            "ブラウザのLLMが出力したMarkdown要約をここに貼り付けてください",
+            height=220,
+            placeholder="### 1. 全体の総括...\n- 講座Dは...",
+            key="pasted_llm_summary"
+        )
+
+        if pasted_summary.strip():
+            st.markdown("#### 📄 プレビュー表示")
+            with st.container(border=True):
+                st.markdown(pasted_summary)
+
+            st.download_button(
+                label="💾 プレビュー中の要約をMarkdownファイルとして保存",
+                data=pasted_summary.encode("utf-8"),
+                file_name=f"browser_llm_insight_{datetime.now().strftime('%Y%m%d')}.md",
+                mime="text/markdown",
+                key="dl_pasted_insight"
+            )
+            st.markdown("---")
+            _render_verification_panel(pasted_summary, full_ref_data, panel_id="browser")
+
+    # --------------------------------------------------------------------------
+    # サブタブ 2: APIキー自動生成（Gemini API / ルールベース）
+    # --------------------------------------------------------------------------
+    with subtab_api:
+        # APIキー保存確認ポップアップ (要望3)
+        @st.dialog("🔐 Gemini API キーの保存確認")
+        def confirm_save_api_key_dialog(entered_key: str):
+            st.write("入力された API キーを `.env` ファイルに `GEMINI_API_KEY` として保存しますか？")
+            st.caption("※ `.env` ファイルは `.gitignore` で除外されているため、GitHub へ公開されることはありません。")
+            d_col1, d_col2 = st.columns(2)
+            with d_col1:
+                if st.button("✅ .env に設定する", type="primary", use_container_width=True, key="dialog_save_env"):
+                    ai_insights.save_gemini_api_key_to_env(entered_key)
+                    st.session_state["handled_temp_key"] = entered_key
+                    st.rerun()
+            with d_col2:
+                if st.button("保存しない（今回のみ使用）", use_container_width=True, key="dialog_skip_env"):
+                    st.session_state["handled_temp_key"] = entered_key
+                    st.rerun()
+
+        # APIキー確認 (M-6: 環境変数管理)
+        env_key_exists = bool(ai_insights.get_gemini_api_key())
+        col_api1, col_api2 = st.columns([2, 1])
+        with col_api1:
+            if env_key_exists:
+                st.success("✅ 環境変数（`.env`）に `GEMINI_API_KEY` が設定済みです（`.gitignore` により GitHub へは公開されません）。")
+                temp_api_key = ""
+                if st.button("🗑️ .env から API キーを削除する（未設定状態に戻す）", key="clear_env_key_btn"):
+                    ai_insights.clear_gemini_api_key_from_env()
+                    st.session_state.pop("handled_temp_key", None)
+                    st.rerun()
+            else:
+                st.info("ℹ️ `.env` に `GEMINI_API_KEY` が未設定のため、現在は確定数値ベースの自動要約モードで動作します。Gemini API を試す場合は下欄に一時入力してください（保存されません）。")
+                temp_api_key = st.text_input(
+                    "Gemini API キー（任意・一時入力用）",
+                    type="password",
+                    autocomplete="one-time-code",
+                    placeholder="AIza...",
+                    help="入力して Enter を押すと、.env に保存するかどうかの確認ダイアログが開きます。",
+                    key="temp_gemini_key"
                 )
-                st.session_state["ai_insight_text"] = insight_text
-                st.session_state["ai_insight_mode"] = mode
-            except Exception as exc:
-                st.warning(ai_insights.format_gemini_error(exc))
-                st.session_state["ai_insight_text"] = ai_insights.generate_rule_based_insight(payload)
-                st.session_state["ai_insight_mode"] = "rule_based"
+                cleaned_temp = temp_api_key.strip()
+                if cleaned_temp and st.session_state.get("handled_temp_key") != cleaned_temp:
+                    confirm_save_api_key_dialog(cleaned_temp)
+        with col_api2:
+            model_options = [
+                ("gemini-3.8-flash", "gemini-3.8-flash（推奨・公式最新）"),
+                ("custom", "その他（モデル名を手入力）"),
+            ]
+            selected_model_opt = st.selectbox(
+                "使用モデル",
+                options=model_options,
+                format_func=lambda x: x[1],
+                key="gemini_model_select"
+            )[0]
+            if selected_model_opt == "custom":
+                model_choice = st.text_input("モデル名を入力", value="gemini-3.8-flash", key="custom_gemini_model").strip()
+            else:
+                model_choice = selected_model_opt
 
-    # 初回表示時は自動でルールベース要約を生成して見せる
-    if "ai_insight_text" not in st.session_state:
-        st.session_state["ai_insight_text"] = ai_insights.generate_rule_based_insight(payload)
-        st.session_state["ai_insight_mode"] = "rule_based"
+        if st.button("✨ 最新データからインサイト要約を生成する", type="primary", key="run_ai_insight"):
+            with st.spinner("データを分析して要約を生成しています..."):
+                try:
+                    insight_text, mode = ai_insights.generate_ai_insight(
+                        payload, api_key=temp_api_key, model_name=model_choice
+                    )
+                    st.session_state["ai_insight_text"] = insight_text
+                    st.session_state["ai_insight_mode"] = mode
+                except Exception as exc:
+                    st.warning(ai_insights.format_gemini_error(exc))
+                    st.session_state["ai_insight_text"] = ai_insights.generate_rule_based_insight(payload)
+                    st.session_state["ai_insight_mode"] = "rule_based"
 
-    insight_text = st.session_state["ai_insight_text"]
-    insight_mode = st.session_state.get("ai_insight_mode", "rule_based")
+        # 初回表示時は自動でルールベース要約を生成して見せる
+        if "ai_insight_text" not in st.session_state:
+            st.session_state["ai_insight_text"] = ai_insights.generate_rule_based_insight(payload)
+            st.session_state["ai_insight_mode"] = "rule_based"
 
-    # 要約結果の表示
-    mode_badge = "🤖 Gemini API 生成" if insight_mode == "gemini" else "📐 確定数値ルールベース生成"
-    st.markdown(f"**生成エンジン:** `{mode_badge}`")
-    with st.container(border=True):
-        st.markdown(insight_text)
+        insight_text = st.session_state["ai_insight_text"]
+        insight_mode = st.session_state.get("ai_insight_mode", "rule_based")
 
-    # 保存・コピペ用ダウンロードボタン
-    st.download_button(
-        label="💾 この要約レポートをMarkdownファイルとして保存",
-        data=insight_text.encode("utf-8"),
-        file_name=f"ai_marketing_insight_{datetime.now().strftime('%Y%m%d')}.md",
-        mime="text/markdown",
-        key="dl_ai_insight"
-    )
+        # 要約結果の表示
+        mode_badge = "🤖 Gemini API 生成" if insight_mode == "gemini" else "📐 確定数値ルールベース生成"
+        st.markdown(f"**生成エンジン:** `{mode_badge}`")
+        with st.container(border=True):
+            st.markdown(insight_text)
 
-    st.markdown("---")
+        # 保存・コピペ用ダウンロードボタン
+        st.download_button(
+            label="💾 この要約レポートをMarkdownファイルとして保存",
+            data=insight_text.encode("utf-8"),
+            file_name=f"ai_marketing_insight_{datetime.now().strftime('%Y%m%d')}.md",
+            mime="text/markdown",
+            key="dl_ai_insight"
+        )
 
-    # 要約が数値と食い違わないかの確認方法（O-2 補足要件）
-    st.subheader("🔍 要約と数値の食い違い確認・検証（ハルシネーション対策）")
-    verify_res = ai_insights.verify_insight_numbers(insight_text, payload)
-
-    vc1, vc2, vc3 = st.columns(3)
-    with vc1:
-        st.metric("要約内の数値抽出数", f"{verify_res['total_extracted']} 箇所")
-    with vc2:
-        st.metric("元データとの一致数", f"{verify_res['matched_count']} 箇所")
-    with vc3:
-        st.metric("数値整合率", f"{verify_res['match_rate_pct']}%")
-
-    with st.expander("📖 数値の食い違いを防ぐ3つの確認方法と照合詳細（クリックで展開）", expanded=False):
-        st.markdown("""
-        本アプリでは、O-2要件の「要約が数値と食い違わないかの確認方法」として以下の3重チェックを実装しています：
-        1. **Grounding（計算をLLMにさせない）**: Python（Pandas）で事前集計・検証済みの確定数値JSONのみをプロンプトに渡し、LLMによる足し算・割り算ミスを防いでいます。
-        2. **自動数値照合チェック（プログラム検証）**: 生成された要約文から単位付き数値（`%`, `件`, `円`, `pt` 等）を正規表現で自動抽出し、元データJSON内の数値と一致するかを自動照合しています。
-        3. **根拠テーブルとの目視クロスチェック**: 下表の「根拠データ（前週比・目標対比）」を画面上に並記し、運用担当者が即座に裏付けを確認できるようにしています。
-        """)
-        if verify_res["details"]:
-            st.dataframe(pd.DataFrame(verify_res["details"]), use_container_width=True, hide_index=True)
+        st.markdown("---")
+        _render_verification_panel(insight_text, payload, panel_id="api")
 
     with st.expander("📊 根拠データ（前週比チャネル集計・広告媒体集計）を見る", expanded=False):
         st.markdown("**① 流入チャネル別 前週比（直近7日 vs 前週7日）**")

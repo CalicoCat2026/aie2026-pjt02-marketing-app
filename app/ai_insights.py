@@ -415,3 +415,135 @@ def format_gemini_error(exc: Exception) -> str:
         "少し時間を置いて再試行するか、別のモデルをお試しください。（※下には確定数値ベースの自動要約を表示しています）"
     )
 
+
+def build_full_dashboard_prompt(
+    df_courses: pd.DataFrame,
+    df_ga4: pd.DataFrame,
+    df_ads: pd.DataFrame,
+    df_apps: pd.DataFrame,
+    course_summary_df: pd.DataFrame,
+    include_tabs: Optional[List[int]] = None,
+    current_date: str = "2026-10-31"
+) -> Tuple[str, Dict[str, Any]]:
+    """
+    タブ1〜5の集計データを統合し、ブラウザ上のLLM（Gemini / ChatGPT等）に
+    そのまま貼り付けて分析できるプロンプト文字列と根拠データ辞書を生成する。
+    """
+    try:
+        from app import data_loader
+    except ImportError:
+        import data_loader
+
+    if include_tabs is None:
+        include_tabs = [1, 2, 3, 4, 5]
+
+    base_payload = build_insight_payload(
+        df_courses, df_ga4, df_ads, df_apps, course_summary_df, current_date=current_date
+    )
+    full_data: Dict[str, Any] = {
+        "analysis_period": base_payload["analysis_period"]
+    }
+
+    sections_md: List[str] = []
+
+    # タブ1: 目標進捗・ギャップ
+    if 1 in include_tabs:
+        full_data["tab1_course_goals"] = base_payload["course_goals"]
+        sections_md.append(
+            "### 【タブ1】講座別の目標進捗・ギャップ（集計基準日: " + current_date + "）\n"
+            + json.dumps(base_payload["course_goals"], ensure_ascii=False, indent=2)
+        )
+
+    # タブ2: 前回募集回比較
+    if 2 in include_tabs:
+        comp_records = []
+        for cname, grp in df_courses.groupby("course_name"):
+            tids = grp.sort_values("recruitment_start")["term_id"].tolist()
+            if len(tids) >= 2:
+                comp_df, common_day = data_loader.get_term_comparison_data(
+                    df_courses, df_apps, df_ads, tids, current_date=current_date
+                )
+                if not comp_df.empty and common_day > 0:
+                    snap = comp_df[comp_df["elapsed_day"] == common_day]
+                    for _, r in snap.iterrows():
+                        comp_records.append({
+                            "course_name": cname,
+                            "term_id": r["term_id"],
+                            "compared_at_elapsed_day": int(common_day),
+                            "cumulative_applications": int(r["cumulative_applications"]),
+                            "achievement_rate_pct": float(r["achievement_rate"]),
+                            "cumulative_cpa_jpy": int(r["cumulative_cpa"]),
+                        })
+        full_data["tab2_previous_term_comparison"] = comp_records
+        sections_md.append(
+            "### 【タブ2】前回募集回との経過日数ベース比較（同一経過日数時点）\n"
+            + json.dumps(comp_records, ensure_ascii=False, indent=2)
+        )
+
+    # タブ3: 流入・時系列分析（前週比）
+    if 3 in include_tabs:
+        full_data["tab3_channel_wow"] = base_payload["channel_wow"]
+        sections_md.append(
+            "### 【タブ3】流入チャネル別の直近7日 vs 前週7日（前週比）\n"
+            + json.dumps(base_payload["channel_wow"], ensure_ascii=False, indent=2)
+        )
+
+    # タブ4: ファネル・転換率分析
+    if 4 in include_tabs:
+        overall_f, ch_f = data_loader.get_funnel_summary(df_ga4)
+        funnel_obj = {
+            "overall_funnel": overall_f.to_dict(orient="records") if not overall_f.empty else [],
+            "channel_funnel": ch_f.to_dict(orient="records") if not ch_f.empty else [],
+        }
+        full_data["tab4_funnel_analysis"] = funnel_obj
+        sections_md.append(
+            "### 【タブ4】キーイベント別ファネル・転換率分析（LP到達 ➔ フォーム遷移 ➔ 本申込GA4）\n"
+            + json.dumps(funnel_obj, ensure_ascii=False, indent=2)
+        )
+
+    # タブ5: 広告パフォーマンス
+    if 5 in include_tabs:
+        ad_summary = df_ads.groupby("platform", as_index=False).agg({
+            "impressions": "sum",
+            "clicks": "sum",
+            "cost_jpy": "sum",
+            "platform_conversions": "sum",
+        })
+        ad_summary["ctr_pct"] = (ad_summary["clicks"] / ad_summary["impressions"] * 100).fillna(0).round(2)
+        ad_summary["cpc_jpy"] = (ad_summary["cost_jpy"] / ad_summary["clicks"]).fillna(0).round(1)
+        ad_summary["cpa_jpy"] = (ad_summary["cost_jpy"] / ad_summary["platform_conversions"]).fillna(0).round(0)
+        ad_obj = {
+            "total_by_platform": ad_summary.to_dict(orient="records"),
+            "weekly_wow": base_payload["ad_platform_wow"],
+        }
+        full_data["tab5_ad_performance"] = ad_obj
+        sections_md.append(
+            "### 【タブ5】広告媒体別パフォーマンス（累計実績・前週比）\n"
+            + json.dumps(ad_obj, ensure_ascii=False, indent=2)
+        )
+
+    prompt_text = f"""あなたは東京大学松尾・岩澤研究室の講座マーケティングを支援するシニアデータアナリストです。
+以下は「マーケ数値管理ダッシュボード」から抽出した確定数値データです。
+これらの数値のみを根拠として、運用担当者向けの日本語インサイトレポートを作成してください。
+
+【厳守事項】
+1. 下記データに含まれる数値のみを引用し、推測で新しい数値を作らないでください。
+2. 単位（件、%、円、日、pt）を正確に記載してください。
+3. そのままアプリのプレビュー欄へコピー＆ペーストしやすいよう、**出力全体を見出し・箇条書きを使ったMarkdown形式（可能であれば ```markdown のコードブロック内）** で出力してください。
+4. 以下の構成で分かりやすく要約してください：
+   - 1. 全体の総括と募集中の講座の進捗評価（目標対比・前回募集回比）
+   - 2. 注力すべきチャネルとファネル上のボトルネック
+   - 3. 広告媒体別の費用対効果（CPA）評価と前週比の特筆変化
+   - 4. 明日からの具体的な改善アクション提案（優先度順）
+
+【データ対象期間】
+- 集計基準日: {base_payload['analysis_period']['current_date']}
+- 直近7日間: {base_payload['analysis_period']['this_week']}
+- 前週7日間: {base_payload['analysis_period']['prev_week']}
+
+---
+""" + "\n\n".join(sections_md)
+
+    return prompt_text, full_data
+
+
